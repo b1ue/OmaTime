@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta charset="utf-8">
+<title>OmaTime</title>
+<style>
+:root{color-scheme:dark;--key:#7aa2f7}
+*{box-sizing:border-box}
+body{background:#14151d;color:#e6e9ff;font:16px system-ui,sans-serif;margin:0 auto;max-width:540px;padding:24px 20px 48px}
+h1,h2,button{font-family:monospace}
+h1{font-size:28px;margin:0}
+h2{font-size:15px;color:var(--key);margin:22px 0 0}
+p{font-size:14px;line-height:1.5;color:#b2b9d4;margin:9px 0}
+label{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 0;border-bottom:1px solid #303348}
+select,button{color:inherit;background:#222436;border:1px solid #444b68;border-radius:6px;font-size:16px;padding:10px;max-width:60%}
+input{width:23px;height:23px;accent-color:var(--key)}
+button{background:var(--key);width:100%;max-width:none;font-weight:bold;color:#11121a;padding:15px 6px;margin-top:15px}
+button:disabled{opacity:.55}
+#strip{height:12px;margin:14px 0}
+#state,a{color:var(--key)}
+#list>div{display:flex;align-items:center;gap:6px;border-bottom:1px solid #303348}
+#list label{flex:1;justify-content:start;border:none;padding:10px 0}
+#list button{height:44px;width:44px;margin:0;padding:0;font-size:21px;background:#222436;color:var(--key)}
+#list button:disabled{opacity:.3}
+#Note{height:46px;width:100%;background:#222436;color:inherit;border:1px solid #444b68;border-radius:6px;font:16px monospace;padding:8px;text-transform:uppercase}
+</style>
+<h1>OmaTime <span style="color:var(--key)">_</span></h1>
+<p>Time 2 &nbsp; / &nbsp; 0.3.4</p>
+<div id="strip"></div>
+<form id="options">
+<h2>01 / Display</h2>
+<label>Theme <select id="Theme"><option value="0">Tokyo Night</option><option value="1">Gruvbox</option><option value="2">Hackerman</option><option value="3">Retro 82</option><option value="4">Catppuccin</option><option value="5">Vantablack</option><option value="6">Säule</option><option value="7">Everforest</option><option value="8">Dot Matrix</option><option value="9">IBM ANSI</option><option value="10">Nord</option><option value="11">Kanagawa</option><option value="12">Rosé Pine Dawn</option><option value="13">Ristretto</option><option value="14">Jade Horse</option><option value="15">Miasma</option></select></label>
+<label>Follow Omalauncher <input id="AutoTheme" type="checkbox"></label>
+<p>Optional. Start omatime.py in Omalauncher Linux and allow Local Network in Pebble. The selected theme above is the fallback.</p>
+<p id="link"></p>
+<label>Show colon <input id="Colon" type="checkbox" checked></label>
+<label>Units <select id="Units"><option value="0">°F / ft / mi</option><option value="1">°C / m / km</option></select></label>
+<h2>02 / Workspaces</h2>
+<p>Enable pages and move them into your preferred shake order. Keep at least one page. Health and Complications start disabled. Enable Health for pulse distributions, weekly steps and sleep. Health data stays on your watch.</p>
+<div id="list"></div>
+<label>Home <select id="Home"></select></label>
+<label>Shake to switch <input id="Shake" type="checkbox" checked></label>
+<label>Return home <select id="Delay"><option value="0">Never</option><option value="10">10 seconds</option><option value="15" selected>15 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option><option value="120">2 minutes</option></select></label>
+<label>Animate weather and Scout <input id="Animate" type="checkbox" checked></label>
+<p>Short animation on entry and minute updates. Turn off to save power.</p>
+<h2>03 / Complications</h2>
+<p>Enable Complications in the workspace list to show three independent rows in the terminal layout. Weather and elevation need live data; pulse, sleep and steps need Pebble Health. Phone battery, CPU, RAM and disk need the optional Omalauncher helper. Missing values show --.</p>
+<label>Row 1 <select id="Comp1"><option value="0" selected>Temperature</option><option value="1">Pulse (BPM)</option><option value="2">Next sunrise / sunset</option><option value="3">Steps today</option><option value="4">Watch battery</option><option value="5">Phone connection</option><option value="6">Sleep today</option><option value="7">Weather condition</option><option value="8">3-hour rain probability</option><option value="9">Terrain elevation</option><option value="10">Moon phase</option><option value="11">UTC time</option><option value="12">Phone battery (helper)</option><option value="13">CPU (helper)</option><option value="14">RAM (helper)</option><option value="15">Disk (helper)</option><option value="16">Pebble favorite 1 (plugin)</option><option value="17">Pebble favorite 2 (plugin)</option><option value="18">Pebble favorite 3 (plugin)</option><option value="19">Pebble favorite 4 (plugin)</option><option value="20">Pebble favorite 5 (plugin)</option></select></label>
+<label>Row 2 <select id="Comp2"><option value="0">Temperature</option><option value="1" selected>Pulse (BPM)</option><option value="2">Next sunrise / sunset</option><option value="3">Steps today</option><option value="4">Watch battery</option><option value="5">Phone connection</option><option value="6">Sleep today</option><option value="7">Weather condition</option><option value="8">3-hour rain probability</option><option value="9">Terrain elevation</option><option value="10">Moon phase</option><option value="11">UTC time</option><option value="12">Phone battery (helper)</option><option value="13">CPU (helper)</option><option value="14">RAM (helper)</option><option value="15">Disk (helper)</option><option value="16">Pebble favorite 1 (plugin)</option><option value="17">Pebble favorite 2 (plugin)</option><option value="18">Pebble favorite 3 (plugin)</option><option value="19">Pebble favorite 4 (plugin)</option><option value="20">Pebble favorite 5 (plugin)</option></select></label>
+<label>Row 3 <select id="Comp3"><option value="0">Temperature</option><option value="1">Pulse (BPM)</option><option value="2" selected>Next sunrise / sunset</option><option value="3">Steps today</option><option value="4">Watch battery</option><option value="5">Phone connection</option><option value="6">Sleep today</option><option value="7">Weather condition</option><option value="8">3-hour rain probability</option><option value="9">Terrain elevation</option><option value="10">Moon phase</option><option value="11">UTC time</option><option value="12">Phone battery (helper)</option><option value="13">CPU (helper)</option><option value="14">RAM (helper)</option><option value="15">Disk (helper)</option><option value="16">Pebble favorite 1 (plugin)</option><option value="17">Pebble favorite 2 (plugin)</option><option value="18">Pebble favorite 3 (plugin)</option><option value="19">Pebble favorite 4 (plugin)</option><option value="20">Pebble favorite 5 (plugin)</option></select></label>
+<p>For custom plugin readings, first set your favorites in the Pebble app under Settings → Plugins → Complications. Then choose Pebble favorite 1–5 in any row (the order of your filled favorites). Text and numeric readings are supported, independent of Weather and terrain. Allow any permissions the selected provider requests. Missing, unsupported or expired readings show --.</p>
+<h2>04 / Scout</h2>
+<label for="Note">Optional watch note</label>
+<input id="Note" type="text" maxlength="32" autocomplete="off" placeholder="Up to 32 characters">
+<p>Two lines of 16 characters, shown in uppercase. Leave blank for a local briefing. Avoid private information.</p>
+<h2>05 / Local data</h2>
+<label>Weather and terrain <input id="Live" type="checkbox"></label>
+<label>Use local ridgelines <input id="Local" type="checkbox" checked></label>
+<label>Ridgeline projection <select id="RidgeStyle"><option value="0">Layered (3 bands)</option><option value="1">Classic (2 bands)</option></select></label>
+<p>When enabled, your phone sends nearby coordinates to Open-Meteo about every 30 minutes while the face is active. Local ridgelines replace the illustrated lake and trees with local terrain. Layered uses two elevation requests for six distances, while Classic uses one for three distances. DEM appears for five seconds after a successful update. Allow location and network access in Pebble. Saving refreshes the data. Switching this off clears the watch cache when synced.</p>
+<h2>06 / Data sources &amp; privacy</h2>
+<p>Weather by <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a>. Elevation: <a href="https://doi.org/10.5270/ESA-c5d3d65" target="_blank" rel="noopener noreferrer">Copernicus DEM GLO-90</a> via Open-Meteo. API data licensed <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>. OmaTime transforms these samples into stylized ridgelines, contours and briefings; the terrain is not intended for navigation.</p>
+<p>Live data is optional. The phone sends coordinates, rounded to three or four decimal places, directly to Open-Meteo; see its <a href="https://open-meteo.com/en/terms" target="_blank" rel="noopener noreferrer">terms and privacy notice</a>. The developer receives no location, health records or analytics. Health data is read and plotted locally on the watch. The note and preferences are stored on the phone and watch. Turning off live data clears stored forecast and elevation samples on the watch after syncing.</p>
+<p>The optional Omalauncher helper uses a local phone-only HTTP endpoint for theme names and system metrics. These features work independently; no account or separate companion app is required.</p>
+<h2>07 / Credits</h2>
+<p>Independent watch face by b1ue, inspired by <a href="https://omarchy.org/" target="_blank" rel="noopener noreferrer">Omarchy</a> and <a href="https://github.com/SimonSchubert/omalauncher" target="_blank" rel="noopener noreferrer">Simon Schubert’s Omalauncher</a>. Health visualization inspiration: Elcano’s <a href="https://forum.rebble.io/t/watchface-tukey-eda-by-elcano/1209" target="_blank" rel="noopener noreferrer">Tukey EDA</a>. OmaTime is not affiliated with these projects.</p>
+<button id="save" disabled>Save settings</button>
+<p id="state" role="status">Connecting to the Pebble app…</p>
+</form>
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id);};
+  var fields=['Theme','Home','Colon','Shake','Delay','Units','Live','Animate','Local','AutoTheme','RidgeStyle','Comp1','Comp2','Comp3'];
+  var colors=['5af a5f 5aa af5 fa5','aaa f55 aa5 af5 fa5','5f5 5af 0aa 5fa aff','fa5 f55 5aa 5fa ff5','aaf faf afa afa ffa','aaa aaa 555 fff fff','fa5 aa5 5a5 aa5 ff5','5fa faa 5a5 aa5 ff5','fff aaa 555 fff fff','0a0 f5f 0aa 5f5 ff5','aff a5f 5aa afa ffa','ffa f55 5aa aa5 fa5','5aa a05 a5a 055 a50','fa5 f5a 5fa af5 ff5','5ff faa 5aa 5fa ffa','aa5 fa5 5a5 af5 ff5'];
+  var titles=['Ridgeline','Shell','Topo','Scout','System','Health','Complications'], rows=[];
+  function enabled(){return rows.filter(function(a){return a.on;});}
+  function arrange(home){
+    $('list').textContent=''; $('Home').textContent='';
+    rows.forEach(function(r,i){
+      var row=document.createElement('div'),label=document.createElement('label'),check=document.createElement('input');
+      check.type='checkbox';check.checked=r.on;check.disabled=r.on&&enabled().length===1;
+      check.onchange=function(){r.on=check.checked;arrange(+$('Home').value);};
+      label.appendChild(check);label.appendChild(document.createTextNode(titles[r.id]));row.appendChild(label);
+      [-1,1].forEach(function(d){
+        var btn=document.createElement('button');btn.type='button';btn.textContent=d<0?'↑':'↓';
+        btn.setAttribute('aria-label','Move '+titles[r.id]+(d<0?' up':' down'));
+        btn.disabled=i+d<0||i+d>=rows.length;
+        btn.onclick=function(){rows.splice(i,1);rows.splice(i+d,0,r);arrange(+$('Home').value);};
+        row.appendChild(btn);
+      });
+      $('list').appendChild(row);
+      if(r.on){var opt=document.createElement('option');opt.textContent=titles[r.id];opt.value=r.id;$('Home').appendChild(opt);}
+    });
+    if(enabled().some(function(r){return r.id===home;}))$('Home').value=home;
+    preview();
+  }
+  function preview(){
+    var c=colors[+$('Theme').value].split(' ');
+    document.documentElement.style.setProperty('--key','#'+c[0]);
+    $('strip').style.background='linear-gradient(90deg,'+c.map(function(x,i){return '#'+x+' '+(20*i)+'% '+(20*i+20)+'%';}).join(',')+')';
+    $('Shake').disabled=enabled().length===1;
+    $('Delay').disabled=!$('Shake').checked||$('Shake').disabled;
+    $('Local').disabled=!$('Live').checked;
+    $('link').hidden=!$('AutoTheme').checked;
+    ['Comp1','Comp2','Comp3'].forEach(function(k){$(k).disabled=!enabled().some(function(r){return r.id===6;});});
+  }
+  function error(){ $('state').textContent='Open OmaTime on the watch, then reopen settings.'; }
+  function request(msg){
+    $('save').disabled=true;
+    Pebble.sendMessage('pkjs',msg).then(function(reply){
+      if(!reply || !reply.settings){error();return;}
+      var order=String(reply.settings.Order||12345);
+      rows=order.split('').map(function(d){return {id:+d-1,on:true};});
+      titles.forEach(function(t,i){if(order.indexOf(String(i+1))<0)rows.push({id:i,on:false});});
+      $('Note').value=reply.settings.Note||'';
+      $('link').textContent=reply.helper||'Save to check the helper.';
+      arrange(+reply.settings.Home);
+      fields.forEach(function(k){
+        var el=$(k);if(el.type==='checkbox')el.checked=!!reply.settings[k];else el.value=reply.settings[k];
+      });
+      preview();$('save').disabled=false;
+      $('state').textContent=msg.type==='save'?'Saved on phone. Syncing with watch…':'Time format follows your watch.';
+    }).catch(error);
+  }
+  $('options').onchange=preview;
+  $('options').onsubmit=function(e){
+    e.preventDefault();var s={};
+    fields.forEach(function(k){var el=$(k);s[k]=el.type==='checkbox'?Number(el.checked):Number(el.value);});
+    s.Order=Number(enabled().map(function(r){return r.id+1;}).join(''));
+    s.Note=$('Note').value;
+    request({type:'save',settings:s});
+  };
+  setInterval(function(){
+    if(window.Pebble&&$('AutoTheme').checked&&!$('save').disabled)
+      Pebble.sendMessage('pkjs',{type:'get'}).then(function(reply){$('link').textContent=reply.helper;}).catch(function(){});
+  },5000);
+  preview();
+  if(window.Pebble)Pebble.addEventListener('ready',function(){request({type:'get'});});else error();
+})();
+</script>
+</html>

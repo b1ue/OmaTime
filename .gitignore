@@ -1,0 +1,8 @@
+/build/
+/node_modules/
+__pycache__/
+/render-test
+/health-adapter-test
+/preview
+/ridge-compare
+/comparison.ppm

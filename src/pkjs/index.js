@@ -1,0 +1,272 @@
+var data = require('./data');
+var favorites = require('./favorites');
+var key = 'omatime-settings-v1';
+var defaults = {
+  Theme: 0,
+  Home: 0,
+  Colon: 1,
+  Shake: 1,
+  Delay: 15,
+  Units: 0,
+  Live: 0,
+  Animate: 1,
+  Local: 1,
+  AutoTheme: 0,
+  RidgeStyle: 0,
+  Comp1: 0,
+  Comp2: 1,
+  Comp3: 2
+};
+function settings(input) {
+  var s = {};
+  Object.keys(defaults).forEach(function(k) {
+    var v = input && input[k],
+        max = k === 'Theme' ? 15 :
+        k === 'Home'        ? 6 :
+        /^Comp[123]$/.test(k) ? 20 :
+        k === 'Delay'       ? 120 :
+                              1;
+    s[k] = typeof v === 'number' && v >= 0 && v <= max && v === Math.floor(v) ? v : defaults[k];
+  });
+  // Accept only an ordered subset of the seven pages. Home must be enabled.
+  var order = String(input && input.Order || 12345);
+  if (!/^[1-7]{1,7}$/.test(order) || /(.).*\1/.test(order)) order = '12345';
+  s.Order = Number(order);
+  if (order.indexOf(String(s.Home + 1)) < 0) s.Home = Number(order.charAt(0)) - 1;
+  s.Note = String(input && input.Note || '')
+               .toUpperCase()
+               .replace(/[^A-Z0-9 :%@>*.\/-]/g, ' ')
+               .trim()
+               .slice(0, 32);
+  return s;
+}
+var prefs = settings(null), serial = 0, busy = false, last = 0, sending = false, queue = [];
+try {
+  prefs = settings(JSON.parse(localStorage.getItem(key)));
+} catch (e) {
+}
+function pump() {
+  if (sending || !queue.length) return;
+  sending = true;
+  var job = queue.shift();
+  function done() {
+    sending = false;
+    pump();
+  }
+  function fail() {
+    if (job.id !== serial || ++job.tries > 3) return done();
+    queue.unshift(job);
+    setTimeout(done, job.tries * 1200);
+  }
+  try {
+    Pebble.sendAppMessage(job.msg, done, fail);
+  } catch (e) {
+    fail();
+  }
+}
+function send(msg) {
+  queue.push({id: serial, msg: msg, tries: 0});
+  pump();
+}
+function get(url, callback, limit) {
+  var ended = false;
+  function finish(value) {
+    if (ended) return;
+    ended = true;
+    clearTimeout(timer);
+    callback(value);
+  }
+  var timer = setTimeout(function() {
+    finish(null);
+  }, limit || 25000);
+  try {
+    var req = new XMLHttpRequest();
+    req.onload = function() {
+      var obj;
+      try {
+        if (req.status === 200) obj = JSON.parse(req.responseText);
+      } catch (e) {
+      }
+      finish(obj || null);
+    };
+    req.onerror = req.ontimeout = req.onabort = function() {
+      finish(null);
+    };
+    req.open('GET', url, true);
+    req.timeout = limit || 20000;
+    req.send();
+  } catch (e) {
+    finish(null);
+  }
+}
+function now() {
+  return Math.floor(Date.now() / 1000);
+}
+function update(force) {
+  if (!prefs.Live || busy || (!force && now() - last < 120)) return;
+  busy = true;
+  last = now();
+  var id = serial, located = false;
+  function current() {
+    return id === serial && prefs.Live;
+  }
+  function finish(status) {
+    if (!current()) return;
+    busy = false;
+    send({Status: status});
+  }
+  function failed() {
+    if (!located) {
+      located = true;
+      finish(2);
+    }
+  }
+  var timer = setTimeout(failed, 30000);
+  function location(pos) {
+    if (located || !current()) return;
+    clearTimeout(timer);
+    located = true;
+    var urls;
+    try {
+      urls = data.urls(pos.coords.latitude, pos.coords.longitude);
+    } catch (e) {
+      return finish(2);
+    }
+    get(urls[0], function(w) {
+      if (!current()) return;
+      var valid = false;
+      try {
+        send(data.weather(w, now()));
+        valid = true;
+      } catch (e) {
+      }
+      if (!urls[1]) return finish(valid ? 4 : 3);
+      get(urls[1], function(elev) {
+        if (!current()) return;
+        try {
+          send({Grid: data.grid(elev), GridAt: now()});
+        } catch (e) {
+          return finish(valid ? 4 : 3);
+        }
+        var sky = prefs.Local && data.skyUrl(pos.coords.latitude, pos.coords.longitude);
+        if (!sky) return finish(valid ? 1 : 3);
+        get(sky, function(skydata) {
+          if (!current()) return;
+          var classic;
+          try {
+            classic = data.sky(skydata, elev.elevation[45]);
+          } catch (err) {
+            return finish(valid ? 5 : 3);
+          }
+          // Classic mode requires only the original request. The layered mode
+          // adds one batch of 99 points, within the API's per-request limit.
+          function publish(layered) {
+            var packet = {Ridge: classic, RidgeAt: now()};
+            if (layered) packet.RidgeLayers = layered;
+            send(packet);
+            finish(valid ? (prefs.RidgeStyle === 1 || layered ? 1 : 5) : 3);
+          }
+          if (prefs.RidgeStyle === 1) return publish(null);
+          var extra = data.skyExtraUrl(pos.coords.latitude, pos.coords.longitude);
+          if (!extra) return publish(null);
+          get(extra, function(more) {
+            if (!current()) return;
+            var layered = null;
+            try {
+              layered = data.layeredSky(skydata, more, elev.elevation[45]);
+            } catch (err) {
+              // A failed second batch leaves a verified classic profile usable.
+            }
+            publish(layered);
+          });
+        });
+      });
+    });
+  }
+  try {
+    navigator.geolocation.getCurrentPosition(
+        location, failed, {maximumAge: 300000, timeout: 20000, enableHighAccuracy: false});
+  } catch (e) {
+    failed();
+  }
+}
+// Only read the fixed loopback endpoint. No location, Scout notes or settings leave here.
+var jobTimer = null, helperState = 'Off';
+var names = [
+  'tokyo-night', 'gruvbox', 'hackerman', 'retro-82', 'catppuccin', 'vantablack', 'saule',
+  'everforest', 'dot-matrix', 'ibm-ansi', 'nord', 'kanagawa', 'rose-pine', 'ristretto',
+  'jade-horse', 'miasma'
+];
+function sync() {
+  if (jobTimer !== null) clearTimeout(jobTimer);
+  jobTimer = null;
+  if (!prefs.AutoTheme) {
+    helperState = 'Off';
+    return;
+  }
+  var generation = serial;
+  helperState = 'Checking Omalauncher';
+  get('http://127.0.0.1:17421/omatime/v1', function(reply) {
+    if (serial !== generation || !prefs.AutoTheme) return;
+    if (reply && reply.version === 1) {
+      var name = String(reply.theme || '')
+                     .toLowerCase()
+                     .replace(/ä/g, 'a')
+                     .replace(/é/g, 'e')
+                     .replace(/[^a-z0-9]+/g, '-')
+                     .replace(/^omarchy-/, '')
+                     .replace(/-theme$/, '');
+      if (name === 'dot-matrice' || name === 'dotmatrix') name = 'dot-matrix';
+      if (name === 'rose-pine-dawn' || name === 'rosepine') name = 'rose-pine';
+      if (name === 'catppuccin-mocha') name = 'catppuccin';
+      var choice = names.indexOf(name);
+      function pct(n) {
+        return typeof n === 'number' && n >= 0 && n <= 100 ? Math.round(n) : -1;
+      }
+      send({
+        SyncAt: now(),
+        SyncTheme: choice,
+        PhonePower: pct(reply.battery),
+        Storage: pct(reply.disk),
+        Ram: pct(reply.ram),
+        Cpu: pct(reply.cpu)
+      });
+      helperState = choice < 0 ? 'Connected • using manual theme' : 'Connected • ' + names[choice];
+    } else {
+      send({SyncAt: 0, SyncTheme: -1});
+      helperState = 'Helper unavailable • using manual theme';
+    }
+    jobTimer = setTimeout(sync, 60000);
+  }, 6000);
+}
+var nativeFavorites = favorites.create(Pebble, send);
+Pebble.addEventListener('ready', function() {
+  send(prefs);
+  nativeFavorites.start(prefs);
+  update(false);
+  sync();
+});
+Pebble.addEventListener('appmessage', function(e) {
+  if (e.payload && (e.payload.Refresh || e.payload[10007])) update(false);
+});
+Pebble.addEventListener('configmessage', function(e) {
+  var msg = e.data || {};
+  if (msg.type === 'save' && msg.settings) {
+    var next = settings(msg.settings);
+    try {
+      localStorage.setItem(key, JSON.stringify(next));
+    } catch (err) {
+      e.respond({error: 'Could not store settings'});
+      return;
+    }
+    prefs = next;
+    serial++;
+    queue = [];
+    busy = false;
+    send(prefs);
+    nativeFavorites.start(prefs);
+    update(true);
+    sync();
+  }
+  e.respond({settings: prefs, helper: helperState});
+});

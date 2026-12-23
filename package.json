@@ -1,0 +1,100 @@
+{
+  "name": "omatime",
+  "author": "b1ue",
+  "version": "0.3.4",
+  "private": true,
+  "keywords": [
+    "pebble-app"
+  ],
+  "dependencies": {},
+  "pebble": {
+    "displayName": "OmaTime",
+    "uuid": "4397f226-e7dc-44d9-ae38-db0c19e9eaa7",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "emery"
+    ],
+    "watchapp": {
+      "watchface": true
+    },
+    "capabilities": [
+      "configurable",
+      "location",
+      "health"
+    ],
+    "messageKeys": [
+      "Theme",
+      "Home",
+      "Colon",
+      "Shake",
+      "Delay",
+      "Units",
+      "Live",
+      "Refresh",
+      "Weather",
+      "Temp",
+      "Rise",
+      "Set",
+      "NextRise",
+      "At",
+      "Grid",
+      "GridAt",
+      "Status",
+      "Order",
+      "Animate",
+      "Local",
+      "AutoTheme",
+      "Ridge",
+      "RidgeAt",
+      "SyncTheme",
+      "SyncAt",
+      "PhonePower",
+      "Storage",
+      "Ram",
+      "Cpu",
+      "Note",
+      "Rain",
+      "RidgeStyle",
+      "RidgeLayers",
+      "Comp1",
+      "Comp2",
+      "Comp3",
+      "FavIndex",
+      "FavLabel",
+      "FavValue",
+      "FavUntil"
+    ],
+    "resources": {
+      "media": []
+    },
+    "usesPermissions": [
+      {
+        "name": "Location",
+        "required": false,
+        "reason": "To locate your weather and terrain when you enable live data."
+      },
+      {
+        "name": "Internet",
+        "parameters": {
+          "domains": [
+            "api.open-meteo.com"
+          ]
+        },
+        "required": false,
+        "reason": "To get the forecast and nearby elevation samples from Open-Meteo."
+      },
+      {
+        "name": "LocalNetwork",
+        "required": false,
+        "reason": "To read theme and system percentages from your optional OmaTime helper on this phone."
+      },
+      {
+        "name": "Health",
+        "required": false,
+        "reason": "To show your steps, pulse and sleep when you choose health readings."
+      }
+    ],
+    "configPage": "config.html"
+  }
+}

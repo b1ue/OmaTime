@@ -1,0 +1,171 @@
+#ifdef HOST
+#include <math.h>
+#include <string.h>
+#else
+#include <pebble.h>
+#endif
+#include "render.h"
+
+// Zero denotes a malformed order. The active list can be shorter than PAGES.
+int positions(uint32_t order, uint8_t *pages) {
+  int n = 0, mask = 0;
+  while (order) {
+    int digit = order % 10;
+    if (n >= PAGES || digit == 0 || digit > PAGES || (mask & (1 << digit)))
+      return 0;
+    mask |= 1 << digit;
+    pages[n++] = digit - 1;
+    order /= 10;
+  }
+  for (int i = 0; i < n / 2; i++) {
+    uint8_t t = pages[i];
+    pages[i] = pages[n - 1 - i];
+    pages[n - 1 - i] = t;
+  }
+  return n;
+}
+
+bool complications_valid(const uint8_t *slots) {
+  for (int i = 0; i < COMP_SLOTS; i++)
+    if (slots[i] >= COMP_COUNT)
+      return false;
+  return true;
+}
+
+uint8_t complication_health_mask(const uint8_t *slots) {
+  uint8_t mask = 0;
+  for (int i = 0; i < COMP_SLOTS; i++) {
+    if (slots[i] == COMP_STEPS) mask |= COMP_H_STEPS;
+    if (slots[i] == COMP_PULSE) mask |= COMP_H_PULSE;
+    if (slots[i] == COMP_SLEEP) mask |= COMP_H_SLEEP;
+  }
+  return mask;
+}
+
+// Mean lunar elongation plus the dominant periodic corrections. Use UTC,
+// so the phase advances even without GPS or the phone. Units are 0.001 degrees.
+static int sine(int md, int amplitude) {
+#ifdef HOST
+  return (int)(sin((md % 360000) * 3.141592653589793 / 180000.0) * amplitude);
+#else
+  int a = (md % 360000 + 360000) % 360000;
+  return sin_lookup((a * 1024) / 5625) * amplitude / TRIG_MAX_RATIO;
+#endif
+}
+static int mean_angle(int base, int motion, int days, int rem) {
+  // motion in millionths of a degree/day
+  return (base + (int)(((int64_t)days * motion) / 1000) +
+          (int)(((int64_t)rem * motion) / 86400000)) %
+         360000;
+}
+int phase_degrees(int32_t utc) {
+  int t = utc - 946728000; // J2000 noon
+  int d = t / 86400, r = t % 86400;
+  int D = mean_angle(297850, 12190749, d, r);
+  int M = mean_angle(357529, 985600, d, r);
+  int L = mean_angle(134963, 13064993, d, r);
+  int F = mean_angle(93272, 13229350, d, r);
+  int angle = D + sine(L, 6289) + sine(2 * D - L, 1274) + sine(2 * D, 658) + sine(2 * L, 214) -
+              sine(M, 2100) - sine(2 * F, 114) + sine(2 * D - 2 * L, 59) + sine(2 * D - M - L, 57) +
+              sine(2 * D + L, 53) + sine(2 * D - M, 46) - sine(M - L, 41) - sine(D, 35) -
+              sine(2 * M, 20);
+  return ((angle + 720500) / 1000) % 360;
+}
+
+static bool track_valid(const uint8_t *track, int count) {
+  for (int i = 0; i < count; i++)
+    if (track[i] < 108 || track[i] > 200)
+      return false;
+  return true;
+}
+bool horizon_valid(const uint8_t *track) { return track_valid(track, 66); }
+bool layered_horizon_valid(const uint8_t *track) { return track_valid(track, 99); }
+
+bool settings_valid(const Settings *s) {
+  uint8_t pages[PAGES];
+  int n = positions(s->order, pages);
+  if (s->theme >= THEME_COUNT || s->home >= PAGES || s->live > 1 || s->shake > 1 || s->colon > 1 ||
+      s->metric > 1 || s->delay > 120 || s->animate > 1 || s->local > 1 || s->follow > 1 ||
+      s->note[32])
+    return false;
+  for (int i = 0; i < n; i++)
+    if (pages[i] == s->home)
+      return true;
+  return false;
+}
+
+// Read the exact previous persisted wire layouts. The 0.2.x uint16 order
+// could not hold six digits, so the new struct is stored under a new key.
+bool settings_import_legacy(Settings *dst, const uint8_t *data, int length) {
+  if (length != 7 && length != 46)
+    return false;
+  Settings candidate = DEFAULT_PREFS;
+  memcpy(&candidate, data, 7);
+  if (length == 46) {
+    candidate.animate = data[7];
+    candidate.local = data[8];
+    candidate.follow = data[9];
+    candidate.order = data[10] | ((uint32_t)data[11] << 8);
+    memcpy(candidate.note, data + 12, 33);
+  }
+  if (!settings_valid(&candidate))
+    return false;
+  *dst = candidate;
+  return true;
+}
+
+// Type 7 quantiles, rounded to the nearest BPM for display. Ignore missing
+// minute samples (0). The whiskers describe the actual observed range.
+static uint8_t quantile(const uint8_t *sorted, int n, int p) {
+  int rank = (n - 1) * p;
+  int i = rank / 4, r = rank % 4;
+  if (!r)
+    return sorted[i];
+  return (sorted[i] * (4 - r) + sorted[i + 1] * r + 2) / 4;
+}
+void pulse_summarize(const uint8_t *minute_bpm, PulseBox *out) {
+  const int width = PULSE_MINUTES / PULSE_INTERVALS;
+  for (int b = 0; b < PULSE_INTERVALS; b++) {
+    uint8_t sorted[PULSE_MINUTES / PULSE_INTERVALS];
+    int n = 0;
+    for (int i = 0; i < width; i++) {
+      uint8_t v = minute_bpm[b * width + i];
+      if (!v)
+        continue;
+      int j = n++;
+      while (j > 0 && sorted[j - 1] > v) {
+        sorted[j] = sorted[j - 1];
+        j--;
+      }
+      sorted[j] = v;
+    }
+    out[b] = (PulseBox){0};
+    if (n) {
+      out[b] = (PulseBox){n,
+                          sorted[0],
+                          quantile(sorted, n, 1),
+                          quantile(sorted, n, 2),
+                          quantile(sorted, n, 3),
+                          sorted[n - 1]};
+    }
+  }
+}
+uint32_t history_median(const uint32_t *values, uint8_t mask, unsigned count) {
+  uint32_t sorted[HEALTH_DAYS];
+  unsigned n = 0;
+  for (unsigned i = 0; i < count && i < HEALTH_DAYS; i++) {
+    if (!(mask & (1u << i)))
+      continue;
+    unsigned j = n++;
+    while (j > 0 && sorted[j - 1] > values[i]) {
+      sorted[j] = sorted[j - 1];
+      j--;
+    }
+    sorted[j] = values[i];
+  }
+  // Caller checks the mask to distinguish a missing median from a true zero.
+  if (!n)
+    return 0;
+  uint32_t a = sorted[(n - 1) / 2], b = sorted[n / 2];
+  return a + (b - a) / 2;
+}

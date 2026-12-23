@@ -1,53 +1,163 @@
-# OmaTime
+# OmaTime • 0.3.4
 
-![OmaTime — Pebble Time 2](OmaTime-Pebble-Store-Banner.png)
+An independent Omarchy-inspired Pebble Time 2 watch face by b1ue. Targets Emery's rectangular 200 × 228, 64-color display. Includes C watch code, PebbleKit JS and a bundled settings page. No separate companion app, account or API key is needed for personal use.
 
-An independent Omarchy-inspired watch face for Pebble Time 2 (Emery), by b1ue. Customize 16 palettes and six workspaces: Ridgeline, Shell, Topo, Scout, System and Health.
+![Seven workspaces with example data](previews/theme-0.png)
 
-## Download the optional Omalauncher helper
+[Download OmaTime 0.3.4](https://github.com/b1ue/OmaTime/raw/main/OmaTime-0.3.4.pbw) · [Optional Omalauncher helper](https://raw.githubusercontent.com/b1ue/OmaTime/main/omatime.py) · [Earlier installers and archives](https://github.com/b1ue/OmaTime/tree/44a57ef0a4d58c1ae579a92c09450f4b95334ff0)
 
-**[Download omatime.py](https://raw.githubusercontent.com/b1ue/OmaTime/main/omatime.py)** · [View the Python script](omatime.py)
+## 0.3.4 Native Pebble favorites
 
-The helper is **optional**. The watch face and manual palettes work without it.
+OmaTime now consumes the user's existing Pebble plugin complications, rather than creating a separate data service. In the Pebble phone app, configure the provider (for example in Apps → Plugins → Stocks, add SPY), then select your desired readings in **Settings → Plugins → Complications**. The five choices in OmaTime's Complications dropdown correspond to the ordered **filled** favorite entries, not to the plugin's individual stock indices. If you put SPY price first and daily percent change second, select Pebble favorite 1 and 2 in any two rows. Mix them with built-in values freely. Save with OmaTime active. On older mobile app versions the plugin preview may need to be enabled. Current supported plugin APIs require the new permission manifest; the 4.44 SDK produces it.
 
-1. Save `omatime.py` in a folder accessible from Omalauncher's Linux terminal on the same Android phone paired with your Pebble.
-2. Open that terminal and run:
+![Native favorite examples with synthetic data](previews/native-complications.png)
 
-   ```sh
-   python3 ~/Downloads/omatime.py
-   ```
+The phone-side code subscribes to `preferences/complications` and only the chosen provider category/item/property combinations when Complications is enabled. Same-source favorites share a subscription. Changes to the favorite list update the rows automatically. The selected instance position comes from the preference, and for stock quotes OmaTime retains the first resolved stable ticker ID until settings or preferences are refreshed, so a failed quote for an earlier ticker cannot silently shift later values to the wrong ticker. If you change the underlying stock list without changing the preference, reopen the face or re-save settings to re-resolve the ticker positions.
 
-   Adjust the path if you saved it elsewhere.
-3. Leave the session running. In OmaTime's settings, enable **Follow Omalauncher**, grant the Pebble app Local Network permission, and save.
+Rows accept short or long text, numeric values (with units), booleans and timestamps. Text is uppercase and limited to the terminal's available glyphs; long readings are shortened with an ellipsis and narrow glyphs used when necessary. Images and series without a text/numeric equivalent are not supported. Provider errors, denied permissions, expired values, disconnected phone and empty favorites display two dashes. Quotes are provider readings, not guaranteed real-time market data. OmaTime does not store or forward plugin readings beyond the paired watch; they are in memory only, and its native integration makes no additional direct internet requests. The provider owns network access and update cadence. For providers requiring read permissions, the phone may ask when you use that favorite. Health is declared as an optional permission for the existing health rows. The built-in rows and seven-page layout are unchanged.
 
-Python 3 is required; the script uses only its standard library. It reads the current theme and available system percentages, serving a read-only loopback endpoint at `127.0.0.1:17421/omatime/v1`. It does not collect location, health data or notes. Stop with Ctrl+C. Other apps on the same phone may access this local feed.
+Reference: [Pebble developer plugin guide](https://developer.repebble.com/guides/plugins/preview/#user-preferences) and [official Stocks plugin](https://github.com/coredevices/pebble-apps/tree/main/stocks).
 
-## Installers and complete source
+## 0.3.3 Complications workspace
 
-| Version | Installer | Source and assets |
-| --- | --- | --- |
-| 0.3.2 | [PBW](OmaTime-0.3.2.pbw) | [Source ZIP](OmaTime-0.3.2-source.zip) · [Store bundle](OmaTime-0.3.2-store.zip) |
-| 0.3.1 | [PBW](OmaTime-0.3.1.pbw) | [Full ZIP](OmaTime-0.3.1-full.zip) |
+A seventh, optional workspace retains Shell's terminal prompt, full-size clock, date/battery header and six palette squares. Instead of Shell's fixed rows, choose any three independent complications in settings. Enable **Complications** in the workspace list first. The old order, home page, and theme are preserved on upgrades. The new page is disabled by default; it can be moved anywhere in the workspace order or selected as Home.
 
-Both versions share the same watch-face UUID. Version 0.3.2 adds data attribution, privacy information and credits in settings while preserving the watch code and phone JavaScript from 0.3.1.
+![Shell and three example Complications layouts](previews/complications.png)
 
-The source archives contain the Pebble C app, phone JavaScript, configuration UI, complete build instructions, helper, tests and previews. Extract the source ZIP and run `pebble build` in the `OmaTime` directory with the Pebble SDK installed.
+The default rows are temperature, pulse and next sunrise/sunset. Each of the three rows offers the following choices:
 
-## Features
+- **Watch**: steps today, pulse (current filtered or a recent recorded value), sleep today, watch battery, phone connection, UTC, estimated moon phase.
+- **Weather and terrain**: temperature, current conditions, next sunrise/sunset, maximum rain probability over the next three hours, center elevation from the existing Topo grid.
+- **Optional Omalauncher helper**: phone battery, Linux CPU, RAM and disk usage.
 
-- Three-band Layered or two-band Classic terrain projection, with original artwork when live data is disabled.
-- Local weather, sunrise and sunset, moon phase and north-up contours.
-- A terminal-style workspace, local briefing and system metrics.
-- Optional Health history plots using Pebble Health.
-- Reorder enabled workspaces, choose Home and shake to switch.
-- Manual palettes or optional Omalauncher theme matching.
+Weather and terrain require live data; helper metrics need Follow Omalauncher and a working local helper. Health values use Pebble Health and remain on the watch. Missing or expired readings show `--`. Complications query only the selected health metrics, at most once per minute while visible (or immediately on a changed selection); no new sensor sampling, network polling or permissions. These were the built-in OmaTime data rows in 0.3.3; 0.3.4 additionally supports the phone-selected plugin favorites described above.
 
-Live weather and terrain are opt-in. Health data stays on the watch. Terrain is an illustrative sampled elevation view, not a navigation tool.
+## 0.3.2 Store candidate
+
+The same watch behavior as 0.3.1, with linked data attribution, an accessible explanation of data use, and project credits in the settings page. No new permissions. Weather and local terrain remain opt-in. This candidate is intended for non-commercial use; Open-Meteo free API usage is subject to its request limits and terms.
+
+## 0.3.1 Ridgeline projection
+
+Layered is the new default when local ridgelines are enabled. Choose **Ridgeline projection → Classic** in settings to compare with 0.3.0, or Layered to restore the new view. Both use real elevation samples and the same panorama directions.
+
+![Classic vs Layered on three sampled landscapes](previews/ridgeline-comparison-0.3.1.png)
+
+- Classic uses the original rings at 1.5, 6 and 18 km and the previous two-layer projection.
+- Layered adds rings at 3, 9 and 12 km. Three depth bands represent 1.5–3 km, 6–9 km and 12–18 km. The higher angular sample in each band is used for every bearing. Each uses one common angular compression and scale. Nearer terrain can obscure the more distant bands. The artistic vertical separation is reduced from 31 to 12 pixels.
+- The projection uses a virtual overlook, 25–300 m above the sampled center elevation (adapted to nearby relief), to help reveal depth. It is still a stylized landscape, not an exact ground-level panorama or a complete terrain survey.
+- Layered uses two elevation requests of 99 samples each, rather than Classic’s one request. If the additional request fails, the available Classic scene is shown with BASE. The watch keeps both valid caches independently. DEM clears after five seconds on successful delivery, CACHE indicates stale or disconnected terrain, and ART indicates the original illustration while no usable elevation profile is available.
+
+There are no changes to the Health plots, workspace order, display clock, Omalauncher integration or sixteen palettes.
+
+## 0.3.0 Health workspace
+
+Health is disabled in existing and new workspace orders by default. Open OmaTime settings, check **Health**, reorder it and choose Home if desired. No phone or weather data is needed for it. Enable Pebble Health in the watch/phone settings if no readings appear.
+
+![Example health data in three palettes](previews/health-themes.png)
+
+The page is a compact exploratory-data dashboard inspired by Elcano's Tukey EDA. The rendering, statistics and implementation are original to OmaTime. Only existing measurements from Pebble Health are read.
+
+- **PULSE** is a recent filtered heart-rate reading (BPM). If that reading is unavailable, a recorded minute within the preceding 14 completed minutes can be used. The plot spans the previous 120 completed minutes, subdivided into four 30-minute intervals. Each vertical range marker spans the observed minimum and maximum. A rectangle represents the first and third quartiles, with a line at the median. Groups with fewer than three valid samples use range and median marks only. The axis labels give the plot bounds in BPM. Invalid or absent records are skipped.
+- **STEPS** shows today's steps and daily total bars for the last seven local dates (today at right).
+- **SLEEP** shows recorded daily sleep duration (hours and minutes) and its seven-day history. These are Pebble Health's daily totals. Sleep crossing midnight is assigned according to the underlying service. Today may be incomplete in both weekly plots. The dashed horizontal reference on each plot is the median of the available previous six days, excluding today. The maximum label gives the scale of the bars. A short dash in the plot means unavailable records; a measured zero is a baseline mark.
+- "NO HISTORY" and "--" indicate that the watch has no usable reading. "ALLOW HEALTH" indicates the service reported unavailable permissions. There are no fabricated metrics on the installed watch face. Some implementations may retain less HR history or report only daily totals.
+
+The page reads on entry (if the minute changed) and at minute ticks while visible. Previous-day totals refresh at least every half hour while visible, and when the local date changes. No increased heart rate sensor sampling, transmission, or health-data persistence is performed by OmaTime. The existing five-page order is migrated intact. Enabling Health allows six digits in the workspace order and the watch stores updated preferences under a new key. The older release remains available separately.
+
+## 0.2.1 terrain update
+
+The earlier DEM view replaced only the ridgeline while retaining fixed foreground trees and water, which made the new profile difficult to recognize. The 0.2.1 live view changed the entire terrain scene using a 99-point elevation request and approximate equator-facing panorama. It is an artistic interpretation of a sparse sampled elevation model, without real trees, lakes, or a surveyed skyline.
+
+If you want to compare, enable **Weather and terrain** and **Use local ridgelines**, save, and wait for the five-second DEM indicator to clear. Disable only **Use local ridgelines** and save to see the original illustration. Re-enable it to request a fresh profile. Theme IDs, workspace order, settings and existing Topo and forecast cache formats are unchanged.
+
+## Install and choose your workspaces
+
+1. Open the included OmaTime-0.3.4.pbw with the Pebble app on your paired phone. Keep the .pbw extension. This build uses the same watch face ID as previous releases, so it updates that installation. Keep your earlier installer if you want the earlier build. The existing theme numbers and settings key are preserved.
+2. Select OmaTime on the watch. In the Pebble phone app, open the face settings. Check the pages you want and use the arrows to reorder them. Choose Home and save. At least one page stays enabled. Removing Home selects the first remaining page.
+3. Shake your wrist or give the watch a firm physical tap to advance. Allow 1.25 seconds between gestures. The default return delay is 15 seconds. Choose Never to stay on the current page until the face restarts or settings change. With shake off, use Home to choose the page.
+4. Enable **Weather and terrain** and save if you want live data. Allow location and internet access for the face. **Use local ridgelines** adds one (Classic) or two (Layered) panorama requests. Turn it off to retain the original landscape while using weather and Topo.
+
+The header uses numbered boxes for one to three enabled pages. Four to seven pages use the current position and total, such as **2/5**. Position always follows your order. The time format follows the watch. In 12-hour mode AM or PM replaces the battery number beside the battery icon.
+
+## Reading the face
+
+- **Ridgeline** draws three distance bands in Layered mode, or the previous two in Classic mode. Each uses 33 directions from east to west facing the equator. The illustrated lake and trees are used only in original-art mode. See the 0.3.1 projection section for status indicators and sampling distances. Profiles expire after 24 hours; stale samples are discarded following a newer Topo sample. The 0.2.0 cache is retired, while the 0.2.1 and newer Classic cache is retained. The bottom row shows the current temperature, conditions and next sunrise or sunset. The sun uses local solar times when available, otherwise 06:00–18:00. The watch estimates the moon phase from UTC. Its arc represents progress through the night and does not predict moonrise or azimuth. Weather and Scout animations run in short bursts at entry and minute updates. You can turn them off.
+- **Shell** shows the phone connection, steps when available and battery. The prompt is decorative.
+- **Topo** draws north-up contours for an approximate 2.4 × 1.2 km patch centered on the last phone fix. The bottom numbers give the central elevation and full map width. The contour interval adapts to local relief. DEMO CONTOURS indicates sample artwork. CACHE means an old or disconnected grid. Use this view for illustration only.
+- **Scout** provides a local briefing. 3H POP is the highest hourly precipitation probability in the next three hours. RISE and SET refer to the sun. The lower panel shows the estimated phase and a short status or suggestion. An optional note replaces the lower panel with two lines of 16 uppercase characters each. No AI service or messaging account is involved.
+- **Health** shows exploratory pulse distributions and daily step and sleep histories when enabled. See the section above.
+- **Complications** shows any three selected data rows in the Shell layout. See the 0.3.3 section.
+- **System** shows watch battery, free app memory and data ages (RIDGE is the age of the panorama with Local ridgelines enabled; otherwise TERRAIN is the Topo age). With the optional helper linked, it shows phone battery and Linux CPU, RAM and disk usage percentages where available. An unavailable reading shows two dashes. Linux values reflect what the terminal can see.
+
+## Optional Omalauncher sync
+
+The watch face works independently of the helper. To match an Android phone running Omalauncher, copy **bridge/omatime.py** into the Linux session on that same phone. Use a folder visible in the Linux session. The command below assumes the file is in its Downloads directory.
+
+~~~sh
+python3 ~/Downloads/omatime.py
+~~~
+
+Python 3 is required. The script uses only the standard library. Check the theme name printed on launch and leave the session running. Enable **Follow Omalauncher** in OmaTime settings, allow **Local Network**, and save. With the face active, the phone checks roughly once per minute. The settings page reports the helper status. Select a manual fallback palette as well.
+
+The helper reads ~/.local/state/omarchy/current/theme.name, calls the Omalauncher battery command and samples Linux process and storage statistics. It serves only the theme name and percentages over plain HTTP on 127.0.0.1 port 17421 at /omatime/v1. Other apps on the same phone could read the endpoint without authentication. The helper does not receive coordinates or notes. Stop it with Ctrl+C or disable Follow Omalauncher to stop polling. A failed request or an unsupported theme restores the manual palette. Android background restrictions, isolated networking or permissions can interrupt the feed. If you see NO SYNC, check that the script is still running on the same phone and that Local Network is allowed. Physical phone integration still needs verification.
+
+## Palettes
+
+Theme numbers 0–15 in order are Tokyo Night, Gruvbox, Hackerman, Retro 82, Catppuccin, Vantablack, Säule, Everforest, Dot Matrix, IBM ANSI, Nord, Kanagawa, Rosé Pine Dawn, Ristretto, Jade Horse and Miasma. See previews/theme-0.png through previews/theme-15.png for each theme in all seven layouts. Images use sample readings and sample GLO-90 terrain. Colors are adapted to the display.
+
+- [Säule](https://github.com/ElijahL/omarchy-saule-theme) uses moss green and ochre. [Everforest](https://github.com/SimonSchubert/omalauncher/blob/main/app/src/main/assets/themes/everforest.toml) uses a cooler teal accent. The two are separate choices. Pixel patterns approximate their intermediate tones on the 64-color LCD.
+- Dot Matrix draws a grayscale clock with round lamps and a field of dim dots. Its palette is based on [Dot Matrice](https://github.com/labrat-0/omarchy-dot-matrice-theme), the closest match in the Omalauncher catalog.
+- [IBM ANSI](https://github.com/keylimesoda/omarchy-ibm-ansi) uses the original green accent and selected ANSI colors on black.
+
+## Data, privacy and recovery
+
+Live data starts **off**. With it enabled, the phone requests a location and sends coordinates to api.open-meteo.com for forecast and elevation. No location is sent to the developer. Weather queries use three decimal places, terrain uses a four-decimal grid. The watch stores preferences, weather, times and 91 elevation samples, plus the two-band Classic and three-band Layered panorama profiles when enabled. A note is stored in the phone app and on the watch. Avoid sensitive content. Turning live data off clears the watch's weather and elevation cache once settings reach the watch.
+
+The face asks for updates about every 30 minutes while active, plus on startup, reconnection or saving. Failed requests retry after about 10 minutes. Weather older than two hours is hidden. CACHE indicates a disconnected, old or unrefreshed terrain patch. DEMO CONTOURS means there is no local grid yet. If the watch says NO LOCATION, check both phone and Pebble permissions. RETRY LATER indicates a weather request failure. Save settings again with the face active after restoring connectivity. Verify that Shell shows ONLINE.
+
+## Building and testing
+
+Built with Pebble Tool 5.5.0 and SDK 4.44 on Linux. See [Pebble SDK setup](https://developer.repebble.com/sdk/). No npm packages are required. Run from the directory with package.json.
+
+~~~sh
+pebble build
+pebble install --emulator emery
+pebble emu-tap --emulator emery
+pebble emu-app-config --emulator emery --uuid 4397f226-e7dc-44d9-ae38-db0c19e9eaa7
+~~~
+
+The SDK writes a .pbw under build. The SDK uses major/minor in the watch executable and the detailed version label in the package. Keep the UUID when updating. This build increments the detailed package version and keeps all existing theme IDs and the same watch face UUID. The SDK's display-size checks flag three Emery-specific references by design. The stock ARM linker also emits its LOAD segment RWX warning, as it does on the SDK starter project.
+
+~~~sh
+node tests/phone.js
+node tests/favorites.js
+cc -O1 -DHOST -Wall -Wextra -Werror -fsanitize=address,undefined -no-pie src/c/render.c src/c/model.c tests/render_test.c -lm -o render-test
+./render-test
+cc -DHOST -D_POSIX_C_SOURCE=200809L -Itests/health_stub src/c/model.c src/c/health_watch.c tests/health_watch_test.c -lm -o health-adapter-test
+./health-adapter-test
+cc -DHOST src/c/render.c src/c/model.c tools/preview.c -lm -o preview
+./preview 0 1 > sample.ppm
+~~~
+
+The preview takes a theme number 0–15 and a colon switch of 0 or 1. Health shown in the preview is synthetic example data. An optional third argument shows original artwork (1), a flat synthetic horizon (2), or a mountainous synthetic horizon (3) instead of the downloaded rolling-terrain fixture (0). Mode 4 demonstrates the Health page with no readings, and mode 5 restores the Classic projection. Three further integer arguments select the complication IDs (0–20, in the order presented in the settings page; 16–20 are the five Pebble favorites); e.g. `./preview 6 1 0 3 6 10 > activity.ppm`. The default is 0, 1, 2. To regenerate the comparison, compile and run:
+   
+~~~sh
+cc -DHOST src/c/render.c src/c/model.c tools/ridge_compare.c -lm -o ridge-compare
+node tools/ridge_compare.js rolling ./ridge-compare 0 > comparison.ppm
+~~~
+
+The script also accepts valley and flat fixtures. Both renderings share the stored base samples from Open-Meteo, with extra samples used by Layered. Preview clock and weather are examples. The optional settings form test uses jsdom 26. Install it in a development environment and run node tests/settings.js. The watch build does not require jsdom.
 
 ## Credits
 
-Visual inspiration: [Omarchy](https://omarchy.org/) and [Simon Schubert's Omalauncher](https://github.com/SimonSchubert/omalauncher). Health visualization inspiration: Elcano's [Tukey EDA](https://forum.rebble.io/t/watchface-tukey-eda-by-elcano/1209).
+Exploratory health plot inspiration: [Tukey EDA by Elcano](https://forum.rebble.io/t/watchface-tukey-eda-by-elcano/1209). Pebble [HealthService API](https://developer.repebble.com/docs/c/Foundation/Event_Service/HealthService/) and [HRM guide](https://developer.repebble.com/guides/events-and-services/hrm/).
 
-Weather and elevation by [Open-Meteo](https://open-meteo.com/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); elevation uses [Copernicus DEM GLO-90](https://doi.org/10.5270/ESA-c5d3d65). OmaTime transforms elevation samples into stylized scenes. Free API use is subject to [Open-Meteo's terms](https://open-meteo.com/en/terms). Independent project; not affiliated with the inspiration projects or data providers.
 
-See the README inside the source archives for full documentation and development instructions.
+Visual inspiration from [Omarchy](https://omarchy.org/) and [Simon Schubert's Omalauncher](https://github.com/SimonSchubert/omalauncher). The landscapes, lettering, contours and runtime are original to this project. No launcher code or wallpapers are bundled. SDK build script from the Pebble C template.
+
+Weather and elevation from [Open-Meteo](https://open-meteo.com/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [Elevation API](https://open-meteo.com/en/docs/elevation-api) uses Copernicus DEM GLO-90, sampled at 200 m spacing for Topo and separate distance rings for Ridgeline, then interpolated for display. [Copernicus DEM dataset](https://doi.org/10.5270/ESA-c5d3d65). Check [service terms](https://open-meteo.com/en/terms) before public distribution or commercial use.
+
+
+## License
+
+The original OmaTime source is available under the [MIT License](LICENSE). Third-party data and the service terms noted above remain subject to their respective licenses.
