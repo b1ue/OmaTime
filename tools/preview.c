@@ -48,6 +48,7 @@ int main(int argc, char **argv) {
   f.wx.rise = f.now - 32000;
   f.wx.set = f.now + 2340;
   f.wx.tomorrow = f.now + 52200;
+  f.phone_at = f.cpu_at = f.ram_at = f.storage_at = f.now - 5;
   f.phone = 76;
   f.ram = 58;
   f.storage = 42;

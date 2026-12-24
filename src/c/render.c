@@ -236,6 +236,10 @@ static bool bridge_alive(const Face *f) {
   return f->prefs.follow && f->connected && f->sync_at > 0 && f->now + 30 >= f->sync_at &&
          f->now - f->sync_at < 180;
 }
+static int bridge_value(const Face *f, int value, int32_t at, int ttl) {
+  return bridge_alive(f) && value>=0 && value<=100 && at>0 &&
+         f->now+30>=at && (int64_t)f->now-at<ttl ? value : -1;
+}
 static void moon(int x, int y, int r, int degrees) {
 #ifdef HOST
   int c = (int)(1000 * cos(degrees * 3.141592653589793 / 180.0));
@@ -376,10 +380,10 @@ static void system_page(const Face *f) {
   clock_digits(f, 56);
   box(7, 119, 186, 1, p.ridge);
   if (link) {
-    metric_row(128, "PHONE", f->phone, p.ok);
-    metric_row(151, "CPU", f->cpu, p.accent);
-    metric_row(174, "RAM", f->ram, p.alt);
-    metric_row(197, "DISK", f->storage, p.sun);
+    metric_row(128, "PHONE", bridge_value(f,f->phone,f->phone_at,155), p.ok);
+    metric_row(151, "CPU", bridge_value(f,f->cpu,f->cpu_at,35), p.accent);
+    metric_row(174, "RAM", bridge_value(f,f->ram,f->ram_at,95), p.alt);
+    metric_row(197, "DISK", bridge_value(f,f->storage,f->storage_at,185), p.sun);
   } else {
     metric_row(128, "WATCH", f->battery, p.ok);
     char s[16];
@@ -739,7 +743,6 @@ static void complication_row(const Face *f, int id, int y) {
   char val[20] = "--";
   uint8_t c = p.alt;
   bool wx = f->prefs.live && fresh_wx(f);
-  bool bridge = bridge_alive(f);
   switch (id) {
   case COMP_TEMP:
     name = "TEMP";
@@ -821,16 +824,16 @@ static void complication_row(const Face *f, int id, int y) {
     break;
   }
   case COMP_PHONE:
-    metric_row(y, "PHONE", bridge ? f->phone : -1, p.ok);
+    metric_row(y, "PHONE", bridge_value(f,f->phone,f->phone_at,155), p.ok);
     return;
   case COMP_CPU:
-    metric_row(y, "CPU", bridge ? f->cpu : -1, p.accent);
+    metric_row(y, "CPU", bridge_value(f,f->cpu,f->cpu_at,35), p.accent);
     return;
   case COMP_RAM:
-    metric_row(y, "RAM", bridge ? f->ram : -1, p.alt);
+    metric_row(y, "RAM", bridge_value(f,f->ram,f->ram_at,95), p.alt);
     return;
   case COMP_DISK:
-    metric_row(y, "DISK", bridge ? f->storage : -1, p.sun);
+    metric_row(y, "DISK", bridge_value(f,f->storage,f->storage_at,185), p.sun);
     return;
   default:
     break;

@@ -206,7 +206,38 @@ static void native_checks(void) {
   assert(differences(153,167)>0 && !differences(130,144));
   puts("Native readings: stock glyphs, long-value fit, expiry and disconnect passed.");
 }
+static void bridge_checks(void) {
+  Face f = {.prefs=DEFAULT_PREFS,.page=SYSTEM,.hour=12,.minute=30,.battery=87,
+            .format24=true,.connected=true,.now=1797712920,
+            .phone=82,.cpu=42,.ram=61,.storage=20,.synced=0};
+  f.prefs.follow=1;
+  f.prefs.order=1234567;
+  f.sync_at=f.cpu_at=f.ram_at=f.storage_at=f.phone_at=f.now-1;
+  draw_face(&pixels[0][0],208,&f);
+  memcpy(comparison,pixels,sizeof comparison);
+  f.cpu_at=f.now-36; // only CPU expired, no damage to other metrics
+  draw_face(&pixels[0][0],208,&f);
+  assert(differences(151,165)>0 && !differences(0,151) && !differences(165,228));
+  memcpy(comparison,pixels,sizeof comparison);
+  f.cpu=99;
+  draw_face(&pixels[0][0],208,&f);
+  assert(!differences(0,228));
+  f.cpu_at=f.now-1;
+  draw_face(&pixels[0][0],208,&f);
+  assert(differences(151,165)>0 && !differences(165,228));
+  f.page=COMPLICATIONS;
+  f.complications[0]=COMP_CPU;
+  f.complications[1]=COMP_RAM;
+  f.complications[2]=COMP_PHONE;
+  draw_face(&pixels[0][0],208,&f);
+  memcpy(comparison,pixels,sizeof comparison);
+  f.cpu_at=0;
+  draw_face(&pixels[0][0],208,&f);
+  assert(differences(130,144)>0 && !differences(144,228));
+  puts("Bridge metrics: independent expiration and recovery in System and Complications passed.");
+}
 int main(void) {
+  bridge_checks();
   native_checks();
   complication_checks();
   model_checks();
@@ -288,6 +319,7 @@ int main(void) {
           f.rain = hour * 4;
           f.prefs.follow = hour % 2;
           f.sync_at = f.now - 1;
+          f.cpu_at = f.ram_at = f.storage_at = f.phone_at = f.now - 1;
           f.synced = -1;
           f.phone = 87;
           f.ram = 56;

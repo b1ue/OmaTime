@@ -1,5 +1,6 @@
 var data = require('./data');
 var favorites = require('./favorites');
+var helper = require('./helper');
 var key = 'omatime-settings-v1';
 var defaults = {
   Theme: 0,
@@ -190,64 +191,22 @@ function update(force) {
     failed();
   }
 }
-// Only read the fixed loopback endpoint. No location, Scout notes or settings leave here.
-var jobTimer = null, helperState = 'Off';
-var names = [
-  'tokyo-night', 'gruvbox', 'hackerman', 'retro-82', 'catppuccin', 'vantablack', 'saule',
-  'everforest', 'dot-matrix', 'ibm-ansi', 'nord', 'kanagawa', 'rose-pine', 'ristretto',
-  'jade-horse', 'miasma'
-];
-function sync() {
-  if (jobTimer !== null) clearTimeout(jobTimer);
-  jobTimer = null;
-  if (!prefs.AutoTheme) {
-    helperState = 'Off';
-    return;
-  }
-  var generation = serial;
-  helperState = 'Checking Omalauncher';
-  get('http://127.0.0.1:17421/omatime/v1', function(reply) {
-    if (serial !== generation || !prefs.AutoTheme) return;
-    if (reply && reply.version === 1) {
-      var name = String(reply.theme || '')
-                     .toLowerCase()
-                     .replace(/ä/g, 'a')
-                     .replace(/é/g, 'e')
-                     .replace(/[^a-z0-9]+/g, '-')
-                     .replace(/^omarchy-/, '')
-                     .replace(/-theme$/, '');
-      if (name === 'dot-matrice' || name === 'dotmatrix') name = 'dot-matrix';
-      if (name === 'rose-pine-dawn' || name === 'rosepine') name = 'rose-pine';
-      if (name === 'catppuccin-mocha') name = 'catppuccin';
-      var choice = names.indexOf(name);
-      function pct(n) {
-        return typeof n === 'number' && n >= 0 && n <= 100 ? Math.round(n) : -1;
-      }
-      send({
-        SyncAt: now(),
-        SyncTheme: choice,
-        PhonePower: pct(reply.battery),
-        Storage: pct(reply.disk),
-        Ram: pct(reply.ram),
-        Cpu: pct(reply.cpu)
-      });
-      helperState = choice < 0 ? 'Connected • using manual theme' : 'Connected • ' + names[choice];
-    } else {
-      send({SyncAt: 0, SyncTheme: -1});
-      helperState = 'Helper unavailable • using manual theme';
-    }
-    jobTimer = setTimeout(sync, 60000);
-  }, 6000);
-}
+// Only read the loopback endpoint. User data never leaves here.
+var helperLink = helper.create(get, send, setTimeout, clearTimeout, now);
 var nativeFavorites = favorites.create(Pebble, send);
 Pebble.addEventListener('ready', function() {
   send(prefs);
   nativeFavorites.start(prefs);
   update(false);
-  sync();
+  helperLink.reset(prefs);
 });
 Pebble.addEventListener('appmessage', function(e) {
-  if (e.payload && (e.payload.Refresh || e.payload[10007])) update(false);
+  if (!e.payload) return;
+  if (e.payload.Refresh || e.payload[10007]) update(false);
+  // New key is appended after the four native-favourite message keys.
+  var view = e.payload.BridgeView;
+  if (view === undefined) view = e.payload[10040];
+  if (view === 0 || view === 1) helperLink.view(view);
 });
 Pebble.addEventListener('configmessage', function(e) {
   var msg = e.data || {};
@@ -266,7 +225,7 @@ Pebble.addEventListener('configmessage', function(e) {
     send(prefs);
     nativeFavorites.start(prefs);
     update(true);
-    sync();
+    helperLink.reset(prefs);
   }
-  e.respond({settings: prefs, helper: helperState});
+  e.respond({settings: prefs, helper: helperLink.state()});
 });

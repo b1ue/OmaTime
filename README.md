@@ -1,10 +1,27 @@
-# OmaTime • 0.3.4
+# OmaTime • 0.3.5
 
 An independent Omarchy-inspired Pebble Time 2 watch face by b1ue. Targets Emery's rectangular 200 × 228, 64-color display. Includes C watch code, PebbleKit JS and a bundled settings page. No separate companion app, account or API key is needed for personal use.
 
 ![Seven workspaces with example data](previews/theme-0.png)
 
-[Download OmaTime 0.3.4](https://github.com/b1ue/OmaTime/raw/main/OmaTime-0.3.4.pbw) · [Optional Omalauncher helper](https://raw.githubusercontent.com/b1ue/OmaTime/main/omatime.py) · [Earlier installers and archives](https://github.com/b1ue/OmaTime/tree/44a57ef0a4d58c1ae579a92c09450f4b95334ff0)
+[Download OmaTime 0.3.5](https://github.com/b1ue/OmaTime/raw/main/OmaTime-0.3.5.pbw) · [Optional Omalauncher helper](https://raw.githubusercontent.com/b1ue/OmaTime/main/omatime.py) · [0.3.4](https://github.com/b1ue/OmaTime/tree/806d228041ed5031c7d20bec2d197570290b8627) · [Earlier archives](https://github.com/b1ue/OmaTime/tree/44a57ef0a4d58c1ae579a92c09450f4b95334ff0)
+
+## 0.3.5 Omalauncher telemetry
+
+The 2.0.0 helper keeps the version-1 loopback endpoint and adds per-metric sample ages, CPU source and sample-window metadata. Replace the old running script, then restart it. It works with the previous installer, but 0.3.5 provides the adaptive display refresh and independent expiry.
+
+- In Omalauncher, automatic mode prefers CPU time deltas of readable processes, normalized by actual clock ticks, elapsed time and available CPU cores. This follows the principle of Simon Schubert's Control face, with PID/start-time matching and protection against reset or reused counters. Android limits the CPU information an unrooted app can read; this is **visible-process utilization**, not whole-phone utilization. Short-lived processes can be missed, and the phone widget may use a differently aligned measurement window.
+- On ordinary Linux, automatic mode prefers aggregate /proc/stat deltas. Stuck or inaccessible counters trigger a fallback in auto mode. Use `--cpu-source process` to force the Omalauncher-style reading or `--cpu-source stat` to compare with a widget that reads aggregate counters. Identical stat counters are not a genuine zero load. Unsupported readings remain unavailable rather than invented.
+- The helper computes a rolling approximately 15-second CPU average. It samples every 5 seconds during frequent requests, every 15 seconds during ordinary theme polling, and stops scanning after 75 seconds without a request. RAM and storage are cached; battery commands run at most every 30 seconds. Requests return cached JSON immediately and do not wait on the sampler or launcher battery command. Expect approximately 5–15 seconds of warm-up on launch.
+- OmaTime polls every 10 seconds with the System workspace or helper-based Complications rows visible; otherwise about every 60 seconds. A page change to System/metrics triggers an immediate request. Failed reads back off and do not wipe the last good sample. CPU expires after approximately 35 seconds at the watch, RAM after 95, phone battery after 155 and storage after 185; the link itself expires after 180 seconds. Phone disconnection hides the values immediately. All 21 complications and 16 themes remain available.
+
+Diagnostic command (does not start the HTTP service, waits for a sample):
+```sh
+python3 ~/Downloads/omatime.py --diagnose
+```
+It prints CPU source, window, status, age, and the other percentage values. Use `--cpu-source process` or `--cpu-source stat` with either launch or diagnostics.
+
+Upstream references: [Omalauncher ProcShim](https://github.com/SimonSchubert/omalauncher/blob/dd0305d28766b6c98f7be071ca0b20aedb66606b/app/src/main/kotlin/dev/omalauncher/linux/ProcShim.kt) and [Control face](https://github.com/SimonSchubert/omarchy-widgets/blob/7524a66996fec1b47561ba336270c8df073ca4e6/faces/simonschubert/control/face.owl). The helper is independently implemented and sends only aggregate metrics, never names, PIDs, or process arguments.
 
 ## 0.3.4 Native Pebble favorites
 
@@ -72,7 +89,7 @@ If you want to compare, enable **Weather and terrain** and **Use local ridgeline
 
 ## Install and choose your workspaces
 
-1. Open the included OmaTime-0.3.4.pbw with the Pebble app on your paired phone. Keep the .pbw extension. This build uses the same watch face ID as previous releases, so it updates that installation. Keep your earlier installer if you want the earlier build. The existing theme numbers and settings key are preserved.
+1. Open the included OmaTime-0.3.5.pbw with the Pebble app on your paired phone. Keep the .pbw extension. This build uses the same watch face ID as previous releases, so it updates that installation. Keep your earlier installer if you want the earlier build. The existing theme numbers and settings key are preserved.
 2. Select OmaTime on the watch. In the Pebble phone app, open the face settings. Check the pages you want and use the arrows to reorder them. Choose Home and save. At least one page stays enabled. Removing Home selects the first remaining page.
 3. Shake your wrist or give the watch a firm physical tap to advance. Allow 1.25 seconds between gestures. The default return delay is 15 seconds. Choose Never to stay on the current page until the face restarts or settings change. With shake off, use Home to choose the page.
 4. Enable **Weather and terrain** and save if you want live data. Allow location and internet access for the face. **Use local ridgelines** adds one (Classic) or two (Layered) panorama requests. Turn it off to retain the original landscape while using weather and Topo.
@@ -97,9 +114,9 @@ The watch face works independently of the helper. To match an Android phone runn
 python3 ~/Downloads/omatime.py
 ~~~
 
-Python 3 is required. The script uses only the standard library. Check the theme name printed on launch and leave the session running. Enable **Follow Omalauncher** in OmaTime settings, allow **Local Network**, and save. With the face active, the phone checks roughly once per minute. The settings page reports the helper status. Select a manual fallback palette as well.
+Python 3 is required. The script uses only the standard library. Check the theme name printed on launch and leave the session running. Enable **Follow Omalauncher** in OmaTime settings, allow **Local Network**, and save. The phone checks roughly once per minute on ordinary pages, and every 10 seconds on System or Complications with helper metrics. The settings page reports the helper status. Select a manual fallback palette as well.
 
-The helper reads ~/.local/state/omarchy/current/theme.name, calls the Omalauncher battery command and samples Linux process and storage statistics. It serves only the theme name and percentages over plain HTTP on 127.0.0.1 port 17421 at /omatime/v1. Other apps on the same phone could read the endpoint without authentication. The helper does not receive coordinates or notes. Stop it with Ctrl+C or disable Follow Omalauncher to stop polling. A failed request or an unsupported theme restores the manual palette. Android background restrictions, isolated networking or permissions can interrupt the feed. If you see NO SYNC, check that the script is still running on the same phone and that Local Network is allowed. Physical phone integration still needs verification.
+The helper reads ~/.local/state/omarchy/current/theme.name, calls the Omalauncher battery command and samples Linux process and storage statistics. It serves the theme name, aggregate percentages, sample ages, and CPU source/window/status over plain HTTP on 127.0.0.1 port 17421 at /omatime/v1. Other apps on the same phone could read the endpoint without authentication. The helper does not receive coordinates or notes. Stop it with Ctrl+C or disable Follow Omalauncher to stop polling. A temporary failure preserves fresh cached values; stale values expire independently. An unsupported theme or expired link restores the manual palette. Android background restrictions, isolated networking or permissions can interrupt the feed. If you see NO SYNC, check that the script is still running on the same phone and that Local Network is allowed. Physical phone integration still needs verification.
 
 ## Palettes
 
@@ -131,6 +148,8 @@ The SDK writes a .pbw under build. The SDK uses major/minor in the watch executa
 ~~~sh
 node tests/phone.js
 node tests/favorites.js
+node tests/helper.js
+python3 tests/bridge_test.py
 cc -O1 -DHOST -Wall -Wextra -Werror -fsanitize=address,undefined -no-pie src/c/render.c src/c/model.c tests/render_test.c -lm -o render-test
 ./render-test
 cc -DHOST -D_POSIX_C_SOURCE=200809L -Itests/health_stub src/c/model.c src/c/health_watch.c tests/health_watch_test.c -lm -o health-adapter-test

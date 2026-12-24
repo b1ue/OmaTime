@@ -48,14 +48,22 @@ static void cancel_ridge_notice(void) {
   ridge_timer = NULL;
   face.ridge_notice = false;
 }
-static void refresh(void) {
-  if (!face.prefs.live || !face.connected)
-    return;
+static bool bridge_metrics_visible(void) {
+  if (face.page == SYSTEM) return true;
+  if (face.page == COMPLICATIONS)
+    for (int i=0;i<COMP_SLOTS;i++)
+      if (face.complications[i]>=COMP_PHONE && face.complications[i]<=COMP_DISK) return true;
+  return false;
+}
+static void phone_request(bool weather, bool view) {
+  weather = weather && face.prefs.live;
+  view = view && face.prefs.follow;
+  if (!face.connected || (!weather && !view)) return;
   DictionaryIterator *out;
   if (app_message_outbox_begin(&out) == APP_MSG_OK) {
-    dict_write_uint8(out, MESSAGE_KEY_Refresh, 1);
-    if (app_message_outbox_send() == APP_MSG_OK)
-      requested = time(NULL);
+    if (weather) dict_write_uint8(out, MESSAGE_KEY_Refresh, 1);
+    if (view) dict_write_uint8(out, MESSAGE_KEY_BridgeView, bridge_metrics_visible());
+    if (app_message_outbox_send() == APP_MSG_OK && weather) requested = time(NULL);
   }
 }
 static void paint(Layer *layer, GContext *ctx) {
@@ -97,6 +105,7 @@ static void paint(Layer *layer, GContext *ctx) {
 static void go_home(void *unused) {
   home_timer = NULL;
   face.page = face.prefs.home;
+  phone_request(false,true);
   burst();
   layer_mark_dirty(display);
 }
@@ -119,6 +128,7 @@ static void tap(AccelAxisType axis, int32_t direction) {
       face.page = pages[(i + 1) % count];
       break;
     }
+  phone_request(false,true);
   burst();
   if (face.page != face.prefs.home && face.prefs.delay)
     home_timer = app_timer_register(1000 * face.prefs.delay, go_home, NULL);
@@ -138,15 +148,15 @@ static void battery(BatteryChargeState s) {
 static void connect(bool online) {
   face.connected = online;
   if (online)
-    refresh();
+    phone_request(true,true);
   layer_mark_dirty(display);
 }
 static void tick(struct tm *t, TimeUnits units) {
   time_t n = time(NULL);
   burst();
-  if (n < requested || n - requested >= 1800 ||
-      ((face.status >= 2 || !face.wx.at) && n - requested >= 600))
-    refresh();
+  bool wx_due = n < requested || n - requested >= 1800 ||
+      ((face.status >= 2 || !face.wx.at) && n - requested >= 600);
+  phone_request(wx_due,true);
   layer_mark_dirty(display);
 }
 static int number(DictionaryIterator *it, uint32_t key, int fallback) {
@@ -174,6 +184,18 @@ static bool favorite_text(DictionaryIterator *it, uint32_t key, char *out, size_
   memset(out, 0, size);
   memcpy(out, s, t->length);
   return true;
+}
+// Independently age each metric; a failed CPU sample does not erase a good one.
+static void receive_metric(DictionaryIterator *it, uint32_t key, uint32_t age_key,
+                           int *value, int32_t *at, int32_t sync_at) {
+  int reading = number(it, key, -1);
+  int stamp = number(it, age_key, sync_at);
+  time_t now = time(NULL);
+  if (reading>=0 && reading<=100 && stamp>0 && stamp<=now+30 &&
+      (stamp>=*at || *at>now+30)) {
+    *value=reading;
+    *at=stamp;
+  }
 }
 static void inbox(DictionaryIterator *it, void *ctx) {
   Settings s = face.prefs;
@@ -238,6 +260,7 @@ static void inbox(DictionaryIterator *it, void *ctx) {
     if (!s.follow) {
       face.synced = -1;
       face.sync_at = 0;
+      face.cpu_at=face.ram_at=face.storage_at=face.phone_at=0;
     }
     if (!s.live || !s.local) {
       memset(&face.ridge, 0, sizeof face.ridge);
@@ -280,11 +303,17 @@ static void inbox(DictionaryIterator *it, void *ctx) {
   if (s.follow && dict_find(it, MESSAGE_KEY_SyncAt)) {
     face.sync_at = GET(SyncAt, 0);
     face.synced = GET(SyncTheme, -1);
-    face.phone = GET(PhonePower, -1);
-    face.storage = GET(Storage, -1);
-    face.cpu = GET(Cpu, -1);
-    face.ram = GET(Ram, -1);
+    if (face.sync_at > 0) {
+      receive_metric(it,MESSAGE_KEY_PhonePower,MESSAGE_KEY_PhoneAt,&face.phone,&face.phone_at,face.sync_at);
+      receive_metric(it,MESSAGE_KEY_Storage,MESSAGE_KEY_StorageAt,&face.storage,&face.storage_at,face.sync_at);
+      receive_metric(it,MESSAGE_KEY_Cpu,MESSAGE_KEY_CpuAt,&face.cpu,&face.cpu_at,face.sync_at);
+      receive_metric(it,MESSAGE_KEY_Ram,MESSAGE_KEY_RamAt,&face.ram,&face.ram_at,face.sync_at);
+    } else {
+      face.cpu_at=face.ram_at=face.storage_at=face.phone_at=0;
+    }
   }
+  // Also report the current page when row choices change without a home change.
+  if (slots_ok && slots_changed) phone_request(false,true);
   bool new_scene = false;
   if (s.live) {
     face.status = GET(Status, face.status);

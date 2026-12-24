@@ -86,7 +86,7 @@ typedef struct {
   int32_t now;
   int event_hour, event_min;
   int frame, rain, phone, storage, ram, cpu, heap, synced;
-  int32_t sync_at;
+  int32_t sync_at, cpu_at, ram_at, storage_at, phone_at;
 } Face;
 
 int positions(uint32_t order, uint8_t *pages);

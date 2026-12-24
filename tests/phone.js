@@ -41,7 +41,7 @@ class TestXHR {
   }
 }
 vm.runInNewContext(fs.readFileSync(__dirname + '/../src/pkjs/index.js', 'utf8'), {
-  require: k => k === './favorites' ? require('../src/pkjs/favorites') : data,
+  require: k => k === './favorites' ? require('../src/pkjs/favorites') : k === './helper' ? require('../src/pkjs/helper') : data,
   localStorage: {getItem: k => storage[k], setItem: (k, v) => storage[k] = v},
   Pebble: {
     addEventListener: (name, fn) => handlers[name] = fn,
@@ -161,8 +161,7 @@ assert.equal(configure({Order: 3423}).Order, 12345);
 assert.equal(configure({Order: 40}).Order, 12345);
 mode = 1;
 configure({AutoTheme: 1, Theme: 9});
-assert.equal(out.at(-1).SyncTheme, -1);
-assert.equal(out.at(-2).Theme, 9);
+assert.equal(out.at(-1).Theme, 9); // transient failure preserves last valid theme/metrics
 assert.equal(
     data.weather(
             {
