@@ -613,6 +613,8 @@ class Sampler:
         self.extras = {}
         self.watch_state = None
         self.watch_at = None
+        self.last_watch_log = 0.0
+        self.last_poll_log = 0.0
         self.notify_low_battery = notify_low_battery
         self.last_low_notify = 0.0
         self.cpu_report = self.meter.report(self.last_request)
@@ -801,6 +803,7 @@ class Sampler:
         if not clean:
             return False
         with self.lock:
+            prev_page = (self.watch_state or {}).get("page")
             merged = dict(self.watch_state or {})
             merged.update(clean)
             merged["updated_at"] = now_wall
@@ -808,6 +811,13 @@ class Sampler:
             self.watch_state = merged
             self.watch_at = now_mono
             self.last_watch_poll = now_mono
+            should_log = (
+                self.last_watch_log == 0.0
+                or prev_page != merged.get("page")
+                or now_mono - self.last_watch_log >= 300
+            )
+            if should_log:
+                self.last_watch_log = now_mono
             should_notify = (
                 self.notify_low_battery
                 and "battery" in merged
@@ -818,6 +828,18 @@ class Sampler:
             if should_notify:
                 self.last_low_notify = now_mono
         atomic_write_json(WATCH_CACHE, merged)
+        if should_log:
+            ts = datetime.now().strftime("%H:%M:%S")
+            parts = []
+            if "battery" in merged:
+                parts.append(f"{merged['battery']}%{' chg' if merged.get('charging') else ''}")
+            if "page_name" in merged:
+                parts.append(merged["page_name"])
+            if "steps" in merged:
+                parts.append(f"{merged['steps']} steps")
+            if "bpm" in merged:
+                parts.append(f"{merged['bpm']} bpm")
+            print(f"[{ts}] watch telemetry: {' · '.join(parts)}", flush=True)
         if should_notify:
             cmd = launcher_command()
             if cmd:
@@ -840,8 +862,13 @@ class Sampler:
             if gap <= FAST_FOR or was_idle:
                 self.fast_until = now + FAST_FOR
             self.last_request = now
+            log_poll = False
             if is_watch_poll:
+                prev_poll = self.last_watch_poll
                 self.last_watch_poll = now
+                if prev_poll is None or now - prev_poll > 120 or now - self.last_poll_log >= 600:
+                    self.last_poll_log = now
+                    log_poll = True
             faster = not was_fast and now < self.fast_until
             result = dict(self.cpu_report)
             age = result["cpu_age_s"]
@@ -868,6 +895,9 @@ class Sampler:
             poll_age = round(max(0.0, now - self.last_watch_poll), 1) if self.last_watch_poll is not None else None
         if was_idle or faster:
             self.wake.set()
+        if log_poll:
+            ts = datetime.now().strftime("%H:%M:%S")
+            print(f"[{ts}] watch poll (/omatime/v1)", flush=True)
 
         theme_name = theme()
         pal = palette_for_current_theme(theme_name)

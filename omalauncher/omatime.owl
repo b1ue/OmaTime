@@ -25,6 +25,7 @@ widget "omatime" {
   state noteInput = ""
   state customInput = ""
   state actionMsg = ""
+  state userStopped = false persist
 
   let helperUp = bridge != null && bridge.ok && bridge.out != null
   let data = helperUp ? bridge.out : null
@@ -82,6 +83,9 @@ widget "omatime" {
   }
   on modes.dnd {
     run("mkdir -p ~/.cache/omatime && printf '%s' ${sh(androidPayload)} > ~/.cache/omatime/android.json.tmp && mv ~/.cache/omatime/android.json.tmp ~/.cache/omatime/android.json")
+  }
+  when !userStopped && bridge != null && !bridge.ok {
+    actionMsg = run("python3 /root/OmaTime/bridge/bridge-ctl.py start")
   }
 
   onTap: screen()
@@ -421,14 +425,19 @@ widget "omatime" {
           Button {
             text: helperUp ? "Restart Bridge" : "Start Bridge"
             onTap: {
-              run("pkill -f '[p]ython.*omatime' || true; sleep 0.3; setsid python3 /root/OmaTime/bridge/omatime.py >/tmp/omatime-bridge.log 2>&1 </dev/null &")
-              actionMsg = "Started OmaTime bridge v3.0.0"
-              refresh()
+              userStopped = false
+              if helperUp {
+                actionMsg = "Restarting bridge…"
+                actionMsg = run("python3 /root/OmaTime/bridge/bridge-ctl.py restart")
+              } else {
+                actionMsg = "Starting bridge…"
+                actionMsg = run("python3 /root/OmaTime/bridge/bridge-ctl.py start")
+              }
             }
           }
           Button {
             text: "Logs"
-            onTap: terminal("tail -n 40 -f /tmp/omatime-bridge.log", "OmaTime Bridge")
+            onTap: terminal("touch /tmp/omatime-bridge.log && tail -n 40 -F /tmp/omatime-bridge.log", "OmaTime Bridge")
           }
         }
         Row {
@@ -445,9 +454,9 @@ widget "omatime" {
               text: "Stop"
               color: red
               onTap: {
-                run("pkill -f '[p]ython.*omatime' || true")
-                actionMsg = "Stopped OmaTime bridge"
-                refresh()
+                userStopped = true
+                actionMsg = "Stopping bridge…"
+                actionMsg = run("python3 /root/OmaTime/bridge/bridge-ctl.py stop")
               }
             }
           }
