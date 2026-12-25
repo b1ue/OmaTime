@@ -236,7 +236,58 @@ static void bridge_checks(void) {
   assert(differences(130,144)>0 && !differences(144,228));
   puts("Bridge metrics: independent expiration and recovery in System and Complications passed.");
 }
+static void omalauncher_v4_checks(void) {
+  Face f = {.prefs=DEFAULT_PREFS,.page=SCOUT,.hour=12,.minute=30,.battery=87,
+            .format24=true,.connected=true,.now=1797712920,
+            .phone=82,.cpu=42,.ram=61,.storage=20,.synced=-1};
+  f.prefs.follow=1;
+  f.prefs.order=1234567;
+  f.sync_at=f.cpu_at=f.ram_at=f.storage_at=f.phone_at=f.now-1;
+
+  // Dynamic 10-byte palette overrides manual theme (and disables Dot Matrix clock style).
+  uint8_t custom[PALETTE_BYTES]={0xc0,0xee,0xf3,0xf8,0xfc,0xcf,0xd5,0xc4,0xff,0xdc};
+  assert(palette_valid(custom));
+  uint8_t bad_pal[PALETTE_BYTES]={0xc0,0xc0,0xf3,0xf8,0xfc,0xcf,0xd5,0xc4,0xff,0xdc};
+  assert(!palette_valid(bad_pal));
+  f.prefs.theme=THEME_DOT_MATRIX;
+  draw_face(&pixels[0][0],208,&f);
+  memcpy(comparison,pixels,sizeof comparison);
+  memcpy(f.sync_palette,custom,PALETTE_BYTES);
+  f.has_sync_palette=true;
+  draw_face(&pixels[0][0],208,&f);
+  assert(differences(0,228)>500);
+
+  // Dynamic Scout note overrides manual note when bridge is alive.
+  memcpy(comparison,pixels,sizeof comparison);
+  strcpy(f.sync_note,"CODEX BUILD OK");
+  draw_face(&pixels[0][0],208,&f);
+  assert(differences(177,228)>40 && !differences(0,176));
+
+  // Phone charging changes PHONE bar color on System page.
+  f.page=SYSTEM;
+  draw_face(&pixels[0][0],208,&f);
+  memcpy(comparison,pixels,sizeof comparison);
+  f.phone_charging=true;
+  draw_face(&pixels[0][0],208,&f);
+  assert(differences(128,144)>20 && !differences(145,228));
+
+  // Omalauncher complication slots render and expire independently.
+  f.page=COMPLICATIONS;
+  f.complications[0]=COMP_OMA_CAL;
+  f.complications[1]=COMP_OMA_MEDIA;
+  f.complications[2]=COMP_OMA_STATUS;
+  f.oma[0]=(NativeReading){.until=f.now+120,.label="NEXT",.value="14:00 STANDUP"};
+  f.oma[1]=(NativeReading){.until=f.now+120,.label="PLAY",.value="AROUND THE WORLD"};
+  f.oma[3]=(NativeReading){.until=f.now+120,.label="AGENTS",.value="CODEX+AGY"};
+  draw_face(&pixels[0][0],208,&f);
+  memcpy(comparison,pixels,sizeof comparison);
+  f.oma[1].until=f.now;
+  draw_face(&pixels[0][0],208,&f);
+  assert(differences(153,167)>20 && !differences(130,144) && !differences(176,190));
+  puts("Omalauncher 0.4.0: dynamic palette, live Scout note, charging color and Oma slots passed.");
+}
 int main(void) {
+  omalauncher_v4_checks();
   bridge_checks();
   native_checks();
   complication_checks();

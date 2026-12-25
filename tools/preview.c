@@ -36,6 +36,10 @@ int main(int argc, char **argv) {
   f.native[2]=(NativeReading){.until=2147483647,.label="SPY CHG",.value="+$5.16"};
   f.native[3]=(NativeReading){.until=2147483647,.label="EVENT",.value="12/23 15:00"};
   f.native[4]=(NativeReading){.until=2147483647,.label="HUMIDITY",.value="58%"};
+  f.oma[0]=(NativeReading){.until=2147483647,.label="NEXT",.value="09:00 STANDUP"};
+  f.oma[1]=(NativeReading){.until=2147483647,.label="PLAY",.value="AROUND THE WORLD"};
+  f.oma[2]=(NativeReading){.until=2147483647,.label="ALARM",.value="07:30"};
+  f.oma[3]=(NativeReading){.until=2147483647,.label="AGENTS",.value="AGY+CODEX"};
   if (argc > 6) {
     for (int i = 0; i < COMP_SLOTS; i++) f.complications[i] = atoi(argv[4+i]);
     if (!complications_valid(f.complications)) return 1;

@@ -332,11 +332,12 @@ static void scout(const Face *f) {
   } else
     label(63, 153, !f->prefs.live ? "WX OFF" : fresh_wx(f) ? "NO SUN DATA" : "WX WAIT", p.sun, 0);
   box(7, 176, 186, 1, p.ridge);
-  if (f->prefs.note[0]) {
+  const char *note = (bridge_alive(f) && f->sync_note[0]) ? f->sync_note : f->prefs.note;
+  if (note[0]) {
     char line[17] = {0};
-    memcpy(line, f->prefs.note, 16);
+    memcpy(line, note, 16);
     label(6, 184, line, p.ink, 0);
-    label(6, 205, f->prefs.note + 16, p.ink, 0);
+    label(6, 205, note + 16, p.ink, 0);
   } else {
     moon(28, 201, 18, d);
     label(57, 184, phase_name(d), p.fg, 0);
@@ -380,7 +381,8 @@ static void system_page(const Face *f) {
   clock_digits(f, 56);
   box(7, 119, 186, 1, p.ridge);
   if (link) {
-    metric_row(128, "PHONE", bridge_value(f,f->phone,f->phone_at,155), p.ok);
+    metric_row(128, "PHONE", bridge_value(f,f->phone,f->phone_at,155),
+               f->phone_charging ? p.sun : p.ok);
     metric_row(151, "CPU", bridge_value(f,f->cpu,f->cpu_at,35), p.accent);
     metric_row(174, "RAM", bridge_value(f,f->ram,f->ram_at,95), p.alt);
     metric_row(197, "DISK", bridge_value(f,f->storage,f->storage_at,185), p.sun);
@@ -716,12 +718,9 @@ static void native_text(int x, int y, const char *s, uint8_t color, bool right, 
         if (letters[k][j] & (16>>i)) box(x+i,y+j*2,1,2,color);
   }
 }
-static void native_row(const Face *f, int index, int y) {
-  const NativeReading *r = &f->native[index];
-  char fallback[9];
-  snprintf(fallback, sizeof fallback, "FAV %d", index+1);
+static void slot_row(const Face *f, const NativeReading *r, const char *fallback, bool alive, int y) {
   const char *name = r->label[0] ? r->label : fallback;
-  bool valid = f->connected && r->until > f->now && r->value[0];
+  bool valid = alive && r->until > f->now && r->value[0];
   const char *value = valid ? r->value : "--";
   // Allow at least 6px between the two fields. At maximum both fit narrowly.
   int l = strlen(name), v = strlen(value);
@@ -734,9 +733,22 @@ static void native_row(const Face *f, int index, int y) {
   native_text(7,y,name,p.fg,false,nl);
   native_text(193,y,value,valid ? p.accent : p.fg,true,nv);
 }
+static void native_row(const Face *f, int index, int y) {
+  char fallback[9];
+  snprintf(fallback, sizeof fallback, "FAV %d", index+1);
+  slot_row(f, &f->native[index], fallback, f->connected, y);
+}
+static void oma_row(const Face *f, int index, int y) {
+  static const char *fallbacks[OMA_COUNT] = {"NEXT", "MEDIA", "ALARM", "OMA"};
+  slot_row(f, &f->oma[index], fallbacks[index], bridge_alive(f), y);
+}
 static void complication_row(const Face *f, int id, int y) {
   if (id >= COMP_NATIVE_1 && id <= COMP_NATIVE_5) {
     native_row(f,id-COMP_NATIVE_1,y);
+    return;
+  }
+  if (id >= COMP_OMA_CAL && id <= COMP_OMA_STATUS) {
+    oma_row(f,id-COMP_OMA_CAL,y);
     return;
   }
   const char *name = "DATA";
@@ -824,7 +836,8 @@ static void complication_row(const Face *f, int id, int y) {
     break;
   }
   case COMP_PHONE:
-    metric_row(y, "PHONE", bridge_value(f,f->phone,f->phone_at,155), p.ok);
+    metric_row(y, "PHONE", bridge_value(f,f->phone,f->phone_at,155),
+               f->phone_charging ? p.sun : p.ok);
     return;
   case COMP_CPU:
     metric_row(y, "CPU", bridge_value(f,f->cpu,f->cpu_at,35), p.accent);
@@ -915,13 +928,28 @@ void draw_face(uint8_t *pixels, int stride, const Face *f) {
   pitch = stride;
   buf = pixels;
   seed = 830;
+  bool custom_palette = false;
   Face selected;
-  if (bridge_alive(f) && f->synced >= 0 && f->synced < THEME_COUNT) {
-    selected = *f;
-    selected.prefs.theme = selected.synced;
-    f = &selected;
+  if (bridge_alive(f)) {
+    if (f->synced >= 0 && f->synced < THEME_COUNT) {
+      selected = *f;
+      selected.prefs.theme = selected.synced;
+      f = &selected;
+    } else if (f->has_sync_palette && palette_valid(f->sync_palette)) {
+      selected = *f;
+      selected.prefs.theme = 0;
+      f = &selected;
+      custom_palette = true;
+    }
   }
-  p = themes[f->prefs.theme < THEME_COUNT ? f->prefs.theme : 0];
+  if (custom_palette) {
+    p = (Palette){f->sync_palette[0], f->sync_palette[1], f->sync_palette[2],
+                  f->sync_palette[3], f->sync_palette[4], f->sync_palette[5],
+                  f->sync_palette[6], f->sync_palette[7], f->sync_palette[8],
+                  f->sync_palette[9]};
+  } else {
+    p = themes[f->prefs.theme < THEME_COUNT ? f->prefs.theme : 0];
+  }
   box(0, 0, 200, 228, p.bg);
   bar(f);
   if (f->page == 0) {

@@ -52,7 +52,9 @@ static bool bridge_metrics_visible(void) {
   if (face.page == SYSTEM) return true;
   if (face.page == COMPLICATIONS)
     for (int i=0;i<COMP_SLOTS;i++)
-      if (face.complications[i]>=COMP_PHONE && face.complications[i]<=COMP_DISK) return true;
+      if ((face.complications[i]>=COMP_PHONE && face.complications[i]<=COMP_DISK) ||
+          (face.complications[i]>=COMP_OMA_CAL && face.complications[i]<=COMP_OMA_STATUS))
+        return true;
   return false;
 }
 static void phone_request(bool weather, bool view) {
@@ -62,7 +64,25 @@ static void phone_request(bool weather, bool view) {
   DictionaryIterator *out;
   if (app_message_outbox_begin(&out) == APP_MSG_OK) {
     if (weather) dict_write_uint8(out, MESSAGE_KEY_Refresh, 1);
-    if (view) dict_write_uint8(out, MESSAGE_KEY_BridgeView, bridge_metrics_visible());
+    if (view) {
+      dict_write_uint8(out, MESSAGE_KEY_BridgeView, bridge_metrics_visible());
+      dict_write_uint8(out, MESSAGE_KEY_WatchPower, (uint8_t)face.battery);
+      dict_write_uint8(out, MESSAGE_KEY_WatchCharging, (uint8_t)face.charging);
+      dict_write_uint8(out, MESSAGE_KEY_WatchPage, (uint8_t)face.page);
+      time_t now = time(NULL);
+      time_t today = time_start_of_today();
+      if (today <= now &&
+          (health_service_metric_accessible(HealthMetricStepCount, today, now) &
+           HealthServiceAccessibilityMaskAvailable)) {
+        HealthValue st = health_service_sum_today(HealthMetricStepCount);
+        if (st >= 0) dict_write_int32(out, MESSAGE_KEY_WatchSteps, (int32_t)st);
+      }
+      if (health_service_metric_accessible(HealthMetricHeartRateBPM, now, now) &
+          HealthServiceAccessibilityMaskAvailable) {
+        HealthValue hr = health_service_peek_current_value(HealthMetricHeartRateBPM);
+        if (hr > 0 && hr <= 255) dict_write_uint8(out, MESSAGE_KEY_WatchBpm, (uint8_t)hr);
+      }
+    }
     if (app_message_outbox_send() == APP_MSG_OK && weather) requested = time(NULL);
   }
 }
@@ -260,6 +280,10 @@ static void inbox(DictionaryIterator *it, void *ctx) {
     if (!s.follow) {
       face.synced = -1;
       face.sync_at = 0;
+      face.has_sync_palette = false;
+      face.phone_charging = false;
+      memset(face.sync_note, 0, sizeof face.sync_note);
+      memset(face.oma, 0, sizeof face.oma);
       face.cpu_at=face.ram_at=face.storage_at=face.phone_at=0;
     }
     if (!s.live || !s.local) {
@@ -308,8 +332,35 @@ static void inbox(DictionaryIterator *it, void *ctx) {
       receive_metric(it,MESSAGE_KEY_Storage,MESSAGE_KEY_StorageAt,&face.storage,&face.storage_at,face.sync_at);
       receive_metric(it,MESSAGE_KEY_Cpu,MESSAGE_KEY_CpuAt,&face.cpu,&face.cpu_at,face.sync_at);
       receive_metric(it,MESSAGE_KEY_Ram,MESSAGE_KEY_RamAt,&face.ram,&face.ram_at,face.sync_at);
+      face.phone_charging = GET(PhoneCharging, 0) == 1;
+      Tuple *pal = dict_find(it, MESSAGE_KEY_SyncPalette);
+      if (pal && pal->type == TUPLE_BYTE_ARRAY && pal->length == PALETTE_BYTES &&
+          palette_valid(pal->value->data)) {
+        memcpy(face.sync_palette, pal->value->data, PALETTE_BYTES);
+        face.has_sync_palette = true;
+      } else if (face.synced >= 0) {
+        face.has_sync_palette = false;
+      }
+      Tuple *snote = dict_find(it, MESSAGE_KEY_SyncNote);
+      if (snote && snote->type == TUPLE_CSTRING && snote->length <= sizeof face.sync_note) {
+        memset(face.sync_note, 0, sizeof face.sync_note);
+        memcpy(face.sync_note, snote->value->cstring, snote->length);
+      }
     } else {
+      face.has_sync_palette = false;
+      face.phone_charging = false;
+      memset(face.sync_note, 0, sizeof face.sync_note);
       face.cpu_at=face.ram_at=face.storage_at=face.phone_at=0;
+    }
+  }
+  int oma = GET(OmaIndex, -1);
+  if (s.follow && oma >= 0 && oma < OMA_COUNT) {
+    NativeReading reading = {.until = GET(OmaUntil, 0)};
+    if (favorite_text(it, MESSAGE_KEY_OmaLabel, reading.label, sizeof reading.label) &&
+        favorite_text(it, MESSAGE_KEY_OmaValue, reading.value, sizeof reading.value)) {
+      face.oma[oma] = reading;
+    } else {
+      memset(&face.oma[oma], 0, sizeof face.oma[oma]);
     }
   }
   // Also report the current page when row choices change without a home change.
@@ -416,7 +467,7 @@ static void init(void) {
   battery(battery_state_service_peek());
   face.connected = connection_service_peek_pebble_app_connection();
   app_message_register_inbox_received(inbox);
-  app_message_open(1024, 128);
+  app_message_open(1024, 192);
   connection_service_subscribe((ConnectionHandlers){.pebble_app_connection_handler = connect});
   battery_state_service_subscribe(battery);
   tick_timer_service_subscribe(MINUTE_UNIT, tick);

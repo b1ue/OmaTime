@@ -1,7 +1,7 @@
 {
   "name": "omatime",
   "author": "b1ue",
-  "version": "0.3.5",
+  "version": "0.4.0",
   "private": true,
   "keywords": [
     "pebble-app"
@@ -69,7 +69,19 @@
       "CpuAt",
       "RamAt",
       "StorageAt",
-      "PhoneAt"
+      "PhoneAt",
+      "SyncPalette",
+      "PhoneCharging",
+      "SyncNote",
+      "OmaIndex",
+      "OmaLabel",
+      "OmaValue",
+      "OmaUntil",
+      "WatchPower",
+      "WatchCharging",
+      "WatchSteps",
+      "WatchBpm",
+      "WatchPage"
     ],
     "resources": {
       "media": []

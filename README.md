@@ -1,10 +1,20 @@
-# OmaTime • 0.3.5
+# OmaTime • 0.4.0
 
-An independent Omarchy-inspired Pebble Time 2 watch face by b1ue. Targets Emery's rectangular 200 × 228, 64-color display. Includes C watch code, PebbleKit JS and a bundled settings page. No separate companion app, account or API key is needed for personal use.
+An independent Omarchy-inspired Pebble Time 2 watch face by b1ue. Targets Emery's rectangular 200 × 228, 64-color display. Includes C watch code, PebbleKit JS, a bundled settings page, and deep Omalauncher integration (bridge helper v3.0.0 + companion widget `omalauncher/omatime.owl`). No separate companion app, account or API key is needed for personal use.
 
 ![Seven workspaces with example data](previews/theme-0.png)
 
-[Download OmaTime 0.3.5](https://github.com/b1ue/OmaTime/raw/main/OmaTime-0.3.5.pbw) · [Optional Omalauncher helper](https://raw.githubusercontent.com/b1ue/OmaTime/main/omatime.py) · [0.3.4](https://github.com/b1ue/OmaTime/tree/806d228041ed5031c7d20bec2d197570290b8627) · [Earlier archives](https://github.com/b1ue/OmaTime/tree/44a57ef0a4d58c1ae579a92c09450f4b95334ff0)
+[Download OmaTime 0.4.0](https://github.com/b1ue/OmaTime/raw/main/OmaTime-0.4.0.pbw) · [Omalauncher helper v3.0.0](https://raw.githubusercontent.com/b1ue/OmaTime/main/omatime.py) · [Omalauncher companion widget](https://raw.githubusercontent.com/b1ue/OmaTime/main/omalauncher/omatime.owl) · [Pebble Store assets](store-assets/) · [0.3.5](https://github.com/b1ue/OmaTime/tree/c2ba676852ae84df4ea7248a5489446aa27fd73f) · [Earlier archives](https://github.com/b1ue/OmaTime/tree/44a57ef0a4d58c1ae579a92c09450f4b95334ff0)
+
+## 0.4.0 Full Omalauncher integration
+
+![OmaTime 0.4.0 Omalauncher integration preview](previews/omalauncher-0.4.0.png)
+
+- **Automatic 64-color palette sync for all Omalauncher themes**: `bridge/omatime.py` (v3.0.0) reads `~/.local/state/omarchy/current/theme/colors.toml`, quantizes semantic and ANSI colors into Emery's 10-byte 64-color `Palette` format (respecting light/dark mode and contrast), and streams `SyncPalette` to the watch. The 16 hand-tuned themes keep their custom palettes and dithering/dot-matrix rendering, while every other installed or newly downloaded Omalauncher theme now themes the watch automatically.
+- **Four Omalauncher complication rows (`21`–`24`)**: Choose **Next calendar event** (`omalauncher calendar`), **Now playing media** (`android.media`), **Next alarm** (`android.alarm`), or **Omalauncher status** (priority chain: `~/.cache/omatime/custom.json` → AirPods battery/ANC → active coding agents → DND/unread inbox → environment sensors) in any Complications row.
+- **Live Scout notes & phone charging state**: Write a 32-character note to `~/.cache/omatime/note.txt` (or via the companion widget) to push a live banner to the Scout workspace. `PHONE` battery bars turn gold while the phone is charging.
+- **Location fallback**: If Pebble geolocation fails while live weather/terrain and Omalauncher sync are enabled, `pkjs` falls back to `omalauncher location`.
+- **Two-way watch telemetry & companion widget (`omalauncher/omatime.owl`)**: The watch reports battery %, charging state, today's steps, current pulse, and active workspace back to `POST /omatime/v1/watch` (persisted to `~/.cache/omatime/watch.json`). The companion `.owl` widget displays live watch metrics and theme swatches on your home screen, bridges Android-only sources (`android.media`, `android.alarm`, `android.notifications`, `android.modes`, `android.airpods`) into `~/.cache/omatime/android.json`, pushes Scout notes/custom slots, controls the bridge daemon, and launches Android's share sheet to install `OmaTime-0.4.0.pbw`. Low watch battery (`<= 15%`, discharging) optionally triggers `omalauncher notify`.
 
 ## 0.3.5 Omalauncher telemetry
 

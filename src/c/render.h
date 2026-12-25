@@ -57,7 +57,8 @@ enum {
   COMP_TEMP, COMP_PULSE, COMP_SUN, COMP_STEPS, COMP_POWER, COMP_LINK,
   COMP_SLEEP, COMP_WEATHER, COMP_RAIN, COMP_ELEV, COMP_MOON, COMP_UTC,
   COMP_PHONE, COMP_CPU, COMP_RAM, COMP_DISK,
-  COMP_NATIVE_1, COMP_NATIVE_2, COMP_NATIVE_3, COMP_NATIVE_4, COMP_NATIVE_5, COMP_COUNT
+  COMP_NATIVE_1, COMP_NATIVE_2, COMP_NATIVE_3, COMP_NATIVE_4, COMP_NATIVE_5,
+  COMP_OMA_CAL, COMP_OMA_MEDIA, COMP_OMA_ALARM, COMP_OMA_STATUS, COMP_COUNT
 };
 enum { COMP_SLOTS = 3, COMP_H_STEPS = 1, COMP_H_PULSE = 2, COMP_H_SLEEP = 4 };
 #define DEFAULT_COMPLICATIONS {COMP_TEMP, COMP_PULSE, COMP_SUN}
@@ -65,7 +66,7 @@ typedef struct {
   int steps, bpm, sleep; // -1 = unavailable, sleep in seconds
 } ComplicationHealth;
 #define EMPTY_COMP_HEALTH {-1, -1, -1}
-enum { NATIVE_COUNT = 5, NATIVE_LABEL = 9, NATIVE_VALUE = 23 };
+enum { NATIVE_COUNT = 5, OMA_COUNT = 4, PALETTE_BYTES = 10, NATIVE_LABEL = 9, NATIVE_VALUE = 23 };
 typedef struct {
   int32_t until;
   char label[NATIVE_LABEL], value[NATIVE_VALUE];
@@ -75,12 +76,16 @@ typedef struct {
   uint8_t complications[COMP_SLOTS];
   ComplicationHealth comp_health;
   NativeReading native[NATIVE_COUNT];
+  NativeReading oma[OMA_COUNT];
   HealthStats health;
   Weather wx;
   Terrain topo;
   Horizon ridge;
   LayeredHorizon layers;
   uint8_t ridge_style;
+  uint8_t sync_palette[PALETTE_BYTES];
+  bool has_sync_palette, phone_charging;
+  char sync_note[33];
   int page, weekday, day, hour, minute, battery, steps, status;
   bool connected, charging, format24, ridge_notice;
   int32_t now;
@@ -95,6 +100,7 @@ uint8_t complication_health_mask(const uint8_t *slots);
 int phase_degrees(int32_t utc);
 bool horizon_valid(const uint8_t *track);
 bool layered_horizon_valid(const uint8_t *track);
+bool palette_valid(const uint8_t *pal);
 bool settings_valid(const Settings *s);
 bool settings_import_legacy(Settings *dst, const uint8_t *data, int length);
 void pulse_summarize(const uint8_t *minute_bpm, PulseBox *out);

@@ -6,3 +6,5 @@ __pycache__/
 /preview
 /ridge-compare
 /comparison.ppm
+/.lock-waf_*
+/OmaTime-*-pebble-store-assets.zip

@@ -80,6 +80,12 @@ static bool track_valid(const uint8_t *track, int count) {
 }
 bool horizon_valid(const uint8_t *track) { return track_valid(track, 66); }
 bool layered_horizon_valid(const uint8_t *track) { return track_valid(track, 99); }
+bool palette_valid(const uint8_t *pal) {
+  for (int i = 0; i < PALETTE_BYTES; i++)
+    if (pal[i] < 192)
+      return false;
+  return pal[0] != pal[8] && pal[0] != pal[1];
+}
 
 bool settings_valid(const Settings *s) {
   uint8_t pages[PAGES];

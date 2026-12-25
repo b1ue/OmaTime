@@ -24,7 +24,7 @@ function settings(input) {
     var v = input && input[k],
         max = k === 'Theme' ? 15 :
         k === 'Home'        ? 6 :
-        /^Comp[123]$/.test(k) ? 20 :
+        /^Comp[123]$/.test(k) ? 24 :
         k === 'Delay'       ? 120 :
                               1;
     s[k] = typeof v === 'number' && v >= 0 && v <= max && v === Math.floor(v) ? v : defaults[k];
@@ -100,6 +100,16 @@ function get(url, callback, limit) {
     finish(null);
   }
 }
+function post(url, body, limit) {
+  try {
+    var req = new XMLHttpRequest();
+    req.open('POST', url, true);
+    req.setRequestHeader('Content-Type', 'application/json');
+    req.timeout = limit || 2500;
+    req.send(JSON.stringify(body));
+  } catch (e) {
+  }
+}
 function now() {
   return Math.floor(Date.now() / 1000);
 }
@@ -118,6 +128,11 @@ function update(force) {
   }
   function failed() {
     if (!located) {
+      var fallback = prefs.AutoTheme && helperLink.location();
+      if (fallback) {
+        location({coords: {latitude: fallback.lat, longitude: fallback.lon}});
+        return;
+      }
       located = true;
       finish(2);
     }
@@ -191,8 +206,8 @@ function update(force) {
     failed();
   }
 }
-// Only read the loopback endpoint. User data never leaves here.
-var helperLink = helper.create(get, send, setTimeout, clearTimeout, now);
+// Only read/report to the loopback endpoint. User data never leaves here.
+var helperLink = helper.create(get, send, setTimeout, clearTimeout, now, post);
 var nativeFavorites = favorites.create(Pebble, send);
 Pebble.addEventListener('ready', function() {
   send(prefs);
@@ -200,13 +215,28 @@ Pebble.addEventListener('ready', function() {
   update(false);
   helperLink.reset(prefs);
 });
+function pickKey(payload, name, num) {
+  return payload[name] !== undefined ? payload[name] : payload[num];
+}
 Pebble.addEventListener('appmessage', function(e) {
   if (!e.payload) return;
   if (e.payload.Refresh || e.payload[10007]) update(false);
-  // New key is appended after the four native-favourite message keys.
-  var view = e.payload.BridgeView;
-  if (view === undefined) view = e.payload[10040];
+  // New keys are appended after the four native-favourite message keys.
+  var view = pickKey(e.payload, 'BridgeView', 10040);
   if (view === 0 || view === 1) helperLink.view(view);
+  var power = pickKey(e.payload, 'WatchPower', 10053);
+  if (typeof power === 'number') {
+    var report = {battery: power, connected: true};
+    var chg = pickKey(e.payload, 'WatchCharging', 10054);
+    if (chg === 0 || chg === 1) report.charging = chg === 1;
+    var steps = pickKey(e.payload, 'WatchSteps', 10055);
+    if (typeof steps === 'number' && steps >= 0) report.steps = steps;
+    var bpm = pickKey(e.payload, 'WatchBpm', 10056);
+    if (typeof bpm === 'number' && bpm > 0) report.bpm = bpm;
+    var page = pickKey(e.payload, 'WatchPage', 10057);
+    if (typeof page === 'number' && page >= 0) report.page = page;
+    helperLink.reportWatch(report);
+  }
 });
 Pebble.addEventListener('configmessage', function(e) {
   var msg = e.data || {};

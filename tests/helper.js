@@ -39,4 +39,36 @@ link.reset({AutoTheme:1,Home:4});
 last().cb({...fixture,cpu:null,cpu_age_s:null,cpu_status:'warming'});
 assert.equal(pending().ms,4000);
 pending().fn();last().cb(fixture);assert.equal(pending().ms,10000);
-console.log('Helper link: fast/slow visibility cadence, independent sample ages, warm-up, retry, opt-out and legacy compatibility passed.');
+
+// 0.4.0: dynamic palette, charging, Scout note, Oma slots, location fallback, watch telemetry
+const customPal=[192,234,227,242,252,223,209,193,250,222];
+const v3={...fixture,helper_version:'3.0.0',theme:'lcars',palette:customPal,
+  battery_charging:true,note:'  deploy done! ',
+  location:{lat:35.02,lon:-81.89,age_s:5},
+  slots:[{index:0,label:'NEXT',value:'14:00 Standup',ttl:300},
+         {index:3,label:'AGENTS',value:'CODEX+AGY',ttl:90}]};
+p=h.packet(v3,now);
+assert.equal(p.SyncTheme,-1);
+assert.deepEqual(p.SyncPalette,customPal);
+assert.equal(p.PhoneCharging,1);
+assert.equal(p.SyncNote,'DEPLOY DONE');
+assert.equal(h.usesMetrics({Comp1:21,Comp2:0,Comp3:1},6),true);
+assert.deepEqual(h.selectedOma({Order:1234567,Comp1:21,Comp2:24,Comp3:21}),[0,3]);
+const sp=h.slotPackets(v3,now,[0,2,3]);
+assert.equal(sp.length,3);
+assert.equal(sp[0].OmaIndex,0);assert.equal(sp[0].OmaValue,'14:00 STANDUP');assert.equal(sp[0].OmaUntil,now+300);
+assert.equal(sp[1].OmaIndex,2);assert.equal(sp[1].OmaValue,'--');assert.equal(sp[1].OmaUntil,0);
+assert.equal(sp[2].OmaIndex,3);assert.equal(sp[2].OmaLabel,'AGENTS');assert.equal(sp[2].OmaValue,'CODEX+AGY');
+
+let posted=[];
+const link2=h.create((url,cb,limit)=>requests.push({url,cb,limit}),x=>sent.push(x),
+   (fn,ms)=>{let j={fn,ms};jobs.push(j);return j;},j=>{j.cancelled=true},()=>now,
+   (url,body)=>posted.push({url,body}));
+link2.reset({AutoTheme:1,Home:6,Order:1234567,Comp1:21,Comp2:0,Comp3:24});
+last().cb(v3);
+assert(link2.state().includes('lcars (live palette)'));
+assert.deepEqual(link2.location(),{lat:35.02,lon:-81.89});
+link2.reportWatch({battery:87,charging:false,steps:5000,bpm:72,page:6,connected:true});
+assert.equal(posted.length,1);
+assert.equal(posted[0].body.battery,87);
+console.log('Helper link: fast/slow visibility cadence, independent sample ages, warm-up, retry, opt-out, dynamic palette, Oma slots and watch telemetry passed.');

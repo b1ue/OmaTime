@@ -93,9 +93,69 @@ class TestCpu(unittest.TestCase):
                 with urllib.request.urlopen(req,timeout=1) as r: data=json.load(r)
                 self.assertIsNone(data["cpu"])
                 self.assertEqual(data["ram"],35)
+                # 0.4.0: POST /omatime/v1/watch and GET /omatime/v1/status
+                with tempfile.TemporaryDirectory() as td:
+                    watch_file = Path(td) / "watch.json"
+                    with patch.object(om, "WATCH_CACHE", watch_file):
+                        body = json.dumps({"battery": 84, "charging": False, "steps": 4321, "bpm": 72, "page": 1}).encode()
+                        preq = urllib.request.Request(
+                            "http://127.0.0.1:%d/omatime/v1/watch" % server.server_port,
+                            data=body,
+                            method="POST",
+                            headers={"Host": "127.0.0.1:17421", "Content-Type": "application/json"},
+                        )
+                        with urllib.request.urlopen(preq, timeout=1) as r:
+                            self.assertEqual(json.load(r), {"ok": True})
+                        saved = json.loads(watch_file.read_text())
+                        self.assertEqual(saved["battery"], 84)
+                        self.assertEqual(saved["page_name"], "Shell")
+                        sreq = urllib.request.Request(
+                            "http://127.0.0.1:%d/omatime/v1/status" % server.server_port,
+                            headers={"Host": "127.0.0.1:17421"},
+                        )
+                        with urllib.request.urlopen(sreq, timeout=1) as r:
+                            sdata = json.load(r)
+                        self.assertEqual(sdata["watch"]["steps"], 4321)
+                        self.assertEqual(sdata["watch"]["bpm"], 72)
             finally:
                 server.shutdown()
                 thread.join(timeout=2)
+
+    def test_palette_extraction_dark_and_light(self):
+        dark_toml = 'mode = "dark"\nbackground = "#000000"\nforeground = "#AAAAAA"\naccent = "#00AA00"\nyellow = "#FFFF55"\n'
+        mode, cols = om.parse_colors_toml(dark_toml)
+        pal = om.palette_from_colors(mode, cols)
+        self.assertEqual(len(pal), 10)
+        self.assertTrue(all(192 <= b <= 255 for b in pal))
+        self.assertEqual(pal[0], 0xC0)
+        self.assertNotEqual(pal[0], pal[8])
+        light_toml = 'mode = "light"\nbackground = "#F6F6EF"\nforeground = "#333333"\naccent = "#FF6600"\n'
+        mode2, cols2 = om.parse_colors_toml(light_toml)
+        pal2 = om.palette_from_colors(mode2, cols2)
+        self.assertEqual(pal2[0], 0xFF)
+        self.assertNotEqual(pal2[0], pal2[8])
+        self.assertNotEqual(pal2[0], pal2[1])
+
+    def test_slots_and_note_sanitization(self):
+        self.assertEqual(om.sanitize_note("  Build OK! #42  "), "BUILD OK 42")
+        sampler = om.Sampler("stat")
+        slots = sampler._build_slots(
+            time.monotonic(),
+            {"label": "NEXT", "value": "14:00 Standup"},
+            {"light": 42.0},
+            None,
+            ["CODEX", "AGY"],
+            {
+                "media": {"playing": True, "title": "Intro", "artist": "M83"},
+                "alarm": {"set": False},
+            },
+        )
+        by_idx = {s["index"]: s for s in slots}
+        self.assertEqual(by_idx[0]["value"], "14:00 Standup")
+        self.assertEqual(by_idx[1]["label"], "PLAY")
+        self.assertEqual(by_idx[2]["value"], "OFF")
+        self.assertEqual(by_idx[3]["label"], "AGENTS")
+        self.assertEqual(by_idx[3]["value"], "CODEX+AGY")
 
 
 if __name__=="__main__":
