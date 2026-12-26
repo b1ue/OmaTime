@@ -1,21 +1,29 @@
 widget "omatime" {
   meta {
     owl: 18
-    description: "OmaTime Pebble companion: watch telemetry, live theme palette sync, Android data bridge, Scout note push, and helper controls"
-    version: "0.4.0"
+    description: "OmaTime Pebble companion: watch telemetry, live theme palette sync, Android data bridge, Scout notes, and helper controls"
+    version: "0.4.1"
     license: "MIT"
     category: "system"
   }
 
+  requires { pacman: ["python"] }
+
   page: 1
   order: 90
-  size: 6x3
+  size: 6x2
   minSize: 3x2
 
   source now = clock every 15s
   source bridge = http("http://127.0.0.1:17421/omatime/v1/status") every 10s json status
   source watchFile = file("~/.cache/omatime/watch.json") json
   source noteFile = file("~/.cache/omatime/note.txt")
+  source helperPath = cmd("""
+for p in "$HOME/OmaTime/bridge/omatime.py" "$HOME/.local/share/omatime/omatime.py" "$HOME/Downloads/omatime.py" "$HOME/OmaTime/omatime.py"; do
+  [ -f "$p" ] && printf '%s' "$p" && exit 0
+done
+""") every 1m
+  source apps = android.apps
   source media = android.media
   source alarm = android.alarm
   source notifs = android.notifications
@@ -27,6 +35,155 @@ widget "omatime" {
   state actionMsg = ""
   state userStopped = false persist
 
+  let bridgeCtlPy = """
+import json, os, signal, subprocess, sys, time, urllib.error, urllib.request
+from pathlib import Path
+
+action = sys.argv[1] if len(sys.argv) > 1 else "status"
+home = Path.home()
+cache = home / ".cache/omatime"
+pid_file = cache / "bridge.pid"
+log_file = Path("/tmp/omatime-bridge.log")
+port = 17421
+url = f"http://127.0.0.1:{port}/omatime/v1/status"
+candidates = [
+    home / "OmaTime/bridge/omatime.py",
+    home / ".local/share/omatime/omatime.py",
+    home / "Downloads/omatime.py",
+    home / "OmaTime/omatime.py",
+]
+
+def probe(timeout=0.8):
+    req = urllib.request.Request(url, headers={"Host": f"127.0.0.1:{port}"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            if r.status == 200:
+                return json.loads(r.read().decode("utf-8"))
+    except (OSError, ValueError, urllib.error.URLError):
+        pass
+    return None
+
+def is_bridge(pid):
+    if pid <= 1 or pid in (os.getpid(), os.getppid()):
+        return False
+    try:
+        args = [p.decode("utf-8", "ignore") for p in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\x00") if p]
+    except OSError:
+        return False
+    return bool(args) and "python" in os.path.basename(args[0]).lower() and any(os.path.basename(a) == "omatime.py" for a in args[1:])
+
+def find_pids():
+    found = set()
+    try:
+        saved = int(pid_file.read_text(encoding="utf-8").strip())
+        if is_bridge(saved):
+            found.add(saved)
+    except (OSError, ValueError):
+        pass
+    try:
+        for e in Path("/proc").iterdir():
+            if e.name.isdigit() and is_bridge(int(e.name)):
+                found.add(int(e.name))
+    except OSError:
+        pass
+    return sorted(found)
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+def stop(quiet=False):
+    pids = find_pids()
+    if not pids:
+        pid_file.unlink(missing_ok=True)
+        if not quiet:
+            print("Bridge was not running")
+        return 0
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    end = time.monotonic() + 2.5
+    while time.monotonic() < end and any(alive(p) for p in pids):
+        time.sleep(0.1)
+    for pid in pids:
+        if alive(pid):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+    pid_file.unlink(missing_ok=True)
+    end = time.monotonic() + 1.0
+    while time.monotonic() < end and probe(0.2) is not None:
+        time.sleep(0.1)
+    if not quiet:
+        print("Stopped OmaTime bridge")
+    return 0
+
+def start():
+    if probe(0.8) is not None:
+        pids = find_pids()
+        print(f"OmaTime bridge running (PID {pids[0]})" if pids else "OmaTime bridge running")
+        return 0
+    script = next((p for p in candidates if p.is_file()), None)
+    if script is None:
+        print("Helper omatime.py not found in ~/Downloads or ~/.local/share/omatime")
+        return 1
+    if find_pids():
+        stop(quiet=True)
+    cache.mkdir(parents=True, exist_ok=True)
+    mode = "wb" if log_file.exists() and log_file.stat().st_size > 262144 else "ab"
+    with log_file.open(mode) as log:
+        log.write(f"\n--- [{time.strftime('%Y-%m-%d %H:%M:%S')}] starting OmaTime bridge ---\n".encode("utf-8"))
+        log.flush()
+        proc = subprocess.Popen(
+            [sys.executable, str(script)],
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            close_fds=True,
+        )
+    try:
+        pid_file.write_text(f"{proc.pid}\n", encoding="utf-8")
+    except OSError:
+        pass
+    end = time.monotonic() + 4.5
+    while time.monotonic() < end:
+        if probe(0.4) is not None:
+            print(f"Started OmaTime bridge (PID {proc.pid})")
+            return 0
+        if proc.poll() is not None:
+            break
+        time.sleep(0.15)
+    print("Bridge failed to start (check Logs)")
+    return 1
+
+if action == "start":
+    raise SystemExit(start())
+if action == "stop":
+    raise SystemExit(stop())
+if action == "restart":
+    stop(quiet=True)
+    raise SystemExit(start())
+print("Running" if probe(0.8) is not None else "Stopped")
+"""
+
+  let customSlotPy = """
+import json, os, sys
+from pathlib import Path
+p = Path.home() / ".cache/omatime/custom.json"
+p.parent.mkdir(parents=True, exist_ok=True)
+tmp = p.with_suffix(".json.tmp")
+tmp.write_text(json.dumps({"label": "OMA", "value": sys.argv[1], "ttl": 600}), encoding="utf-8")
+os.replace(tmp, p)
+"""
+
+  let hasHelper = trim(helperPath ?? "") != ""
   let helperUp = bridge != null && bridge.ok && bridge.out != null
   let data = helperUp ? bridge.out : null
   let watch = (data != null && data.watch != null) ? data.watch : watchFile
@@ -37,6 +194,21 @@ widget "omatime" {
   let swatches = (data != null && data.palette_hex != null) ? data.palette_hex : []
   let slots = (data != null && data.slots != null) ? data.slots : []
   let currentNote = trim(noteFile ?? "")
+
+  let pebbleApp = find(apps ?? [], a =>
+    contains(lower(a.package ?? ""), "pebble") ||
+    contains(lower(a.name ?? ""), "pebble") ||
+    contains(lower(a.package ?? ""), "coredevices") ||
+    contains(lower(a.package ?? ""), "cobble") ||
+    contains(lower(a.package ?? ""), "gadgetbridge")
+  )
+
+  let tw = tileWidth ?? 380
+  let th = tileHeight ?? 140
+  let wideScreen = (screenWidth ?? 0) > (screenHeight ?? 1)
+  let wideTile = (wideScreen && tw > th * 2.0) || (tw >= 440 && tw > th * 2.6)
+  let compactTile = th < 105
+  let narrowTile = tw < 240
 
   let podsSummary = (pods != null && pods.connected) ? (
     pods.headset != null && pods.headset.level != null ? "${round(pods.headset.level)}% ${upper(pods.mode ?? "")}" :
@@ -84,112 +256,229 @@ widget "omatime" {
   on modes.dnd {
     run("mkdir -p ~/.cache/omatime && printf '%s' ${sh(androidPayload)} > ~/.cache/omatime/android.json.tmp && mv ~/.cache/omatime/android.json.tmp ~/.cache/omatime/android.json")
   }
-  when !userStopped && bridge != null && !bridge.ok {
-    actionMsg = run("python3 /root/OmaTime/bridge/bridge-ctl.py start")
+  when !userStopped && hasHelper && bridge != null && !bridge.ok {
+    actionMsg = run("python3 -c ${sh(bridgeCtlPy)} start")
   }
 
   onTap: screen()
 
-  Column {
-    gap: 6
-    fill: true
-
+  if wideTile {
     Row {
+      gap: 12
+      fill: true
       align: center
-      fill: width
-      Text { text: "OMATIME"; font: mono; bold: true; color: accent }
-      Text {
-        text: watchLinked ? "LINKED" : (helperUp ? "BRIDGE ON" : "OFFLINE")
-        style: small
-        font: mono
-        color: watchLinked ? green : (helperUp ? yellow : red)
-      }
-      Spacer { weight: 1 }
-      Text { text: themeName; style: small; font: mono; color: muted; maxLines: 1 }
-    }
 
-    if len(swatches) > 0 {
-      Row {
-        gap: 4
-        for hex in swatches {
-          Box { width: 14; height: 6; background: hex; radius: 2 * corners }
-        }
-        Spacer { weight: 1 }
-        if data != null && data.cpu != null {
-          Text { text: "CPU ${data.cpu}% · RAM ${data.ram ?? "—"}%"; style: small; font: mono; color: muted }
-        }
-      }
-    }
-
-    if hasWatch {
       Column {
+        weight: 1
         gap: 4
-        fill: width
+        fill: height
+        justify: spaceBetween
+
         Row {
           align: center
           fill: width
+          Text { text: "OMATIME"; font: mono; bold: true; color: accent }
           Text {
-            text: watch.charging ? "PT2 ${watch.battery}% CHG" : "PT2 ${watch.battery}%"
+            text: watchLinked ? "LINKED" : (helperUp ? "BRIDGE ON" : "OFFLINE")
+            style: small
             font: mono
-            bold: true
-            color: watch.charging ? yellow : (watch.battery <= 20 ? red : green)
-          }
-          Spacer { weight: 1 }
-          if watch.steps != null {
-            Text { text: "${fmtNum(watch.steps)} steps"; style: small; font: mono; color: foreground }
-          }
-          if watch.bpm != null {
-            Text { text: "${watch.bpm} bpm"; style: small; font: mono; color: magenta }
+            color: watchLinked ? green : (helperUp ? yellow : red)
           }
         }
-        Progress {
-          value: watch.battery
-          max: 100
-          height: 5
-          fill: width
-          color: watch.charging ? yellow : (watch.battery <= 20 ? red : green)
+
+        if hasWatch {
+          Column {
+            gap: 3
+            fill: width
+            Row {
+              align: center
+              fill: width
+              Text {
+                text: watch.charging ? "PT2 ${watch.battery}% CHG" : "PT2 ${watch.battery}%"
+                font: mono
+                bold: true
+                color: watch.charging ? yellow : (watch.battery <= 20 ? red : green)
+              }
+              Spacer { weight: 1 }
+              if watch.steps != null {
+                Text { text: "${fmtNum(watch.steps)}"; style: small; font: mono; color: foreground }
+              }
+              if watch.bpm != null {
+                Text { text: "${watch.bpm} bpm"; style: small; font: mono; color: magenta }
+              }
+            }
+            Progress {
+              value: watch.battery
+              max: 100
+              height: 5
+              fill: width
+              color: watch.charging ? yellow : (watch.battery <= 20 ? red : green)
+            }
+          }
+        } else {
+          Text {
+            text: helperUp ? "Open Pebble app to wake watch sync" : (hasHelper ? "Tap to start bridge" : "Tap for setup")
+            style: small
+            color: muted
+            maxLines: 2
+          }
         }
       }
-    } else {
+
+      Box { width: 1; fill: height; background: border }
+
       Column {
+        weight: 1
         gap: 4
-        fill: width
-        Text {
-          text: watchLinked ? "Watch linked · install OmaTime 0.4.0 for watch telemetry" : (helperUp ? "Waiting for Pebble sync (enable Follow Omalauncher)" : "Tap to start OmaTime bridge")
-          style: small
-          color: muted
-          maxLines: 2
+        fill: height
+        justify: spaceBetween
+
+        Row {
+          align: center
+          fill: width
+          Text { text: themeName; style: small; font: mono; color: foreground; maxLines: 1 }
+          Spacer { weight: 1 }
+          if data != null && data.cpu != null {
+            Text { text: "CPU ${data.cpu}% · RAM ${data.ram ?? "—"}%"; style: small; font: mono; color: muted }
+          }
         }
-        if len(slots) > 1 {
+
+        if len(swatches) > 0 && !compactTile {
           Row {
-            fill: width
-            Text { text: "${slots[1].label}: ${slots[1].value}"; style: small; font: mono; color: foreground; maxLines: 1 }
+            gap: 4
+            for hex in swatches {
+              Box { width: 14; height: 6; background: hex; radius: 2 * corners }
+            }
+          }
+        }
+
+        Row {
+          align: center
+          fill: width
+          if currentNote != "" {
+            Text { text: "NOTE: ${currentNote}"; style: small; font: mono; color: foreground; weight: 1; maxLines: 1 }
+          } else if len(slots) > 0 {
+            Text {
+              text: "${slots[0].label}: ${slots[0].value}"
+              style: small
+              font: mono
+              color: muted
+              weight: 1
+              maxLines: 1
+            }
+          } else {
+            Text { text: "Tap for controls"; style: small; color: muted; weight: 1; maxLines: 1 }
+          }
+          if hasWatch && watch.page_name != null {
+            Text { text: watch.page_name; style: small; font: mono; color: accent }
           }
         }
       }
     }
+  } else {
+    Column {
+      gap: compactTile ? 3 : 6
+      fill: true
 
-    Spacer { weight: 1 }
-
-    Row {
-      align: center
-      fill: width
-      if currentNote != "" {
-        Text { text: "NOTE: ${currentNote}"; style: small; font: mono; color: foreground; weight: 1; maxLines: 1 }
-      } else if len(slots) > 0 {
+      Row {
+        align: center
+        fill: width
+        Text { text: "OMATIME"; font: mono; bold: true; color: accent }
         Text {
-          text: "${slots[0].label}: ${slots[0].value}"
+          text: watchLinked ? "LINKED" : (helperUp ? "BRIDGE ON" : "OFFLINE")
           style: small
           font: mono
-          color: muted
-          weight: 1
-          maxLines: 1
+          color: watchLinked ? green : (helperUp ? yellow : red)
+        }
+        Spacer { weight: 1 }
+        if !narrowTile {
+          Text { text: themeName; style: small; font: mono; color: muted; maxLines: 1 }
+        }
+      }
+
+      if len(swatches) > 0 && !compactTile {
+        Row {
+          gap: 4
+          for hex in swatches {
+            Box { width: 14; height: 6; background: hex; radius: 2 * corners }
+          }
+          Spacer { weight: 1 }
+          if !narrowTile && data != null && data.cpu != null {
+            Text { text: "CPU ${data.cpu}% · RAM ${data.ram ?? "—"}%"; style: small; font: mono; color: muted }
+          }
+        }
+      }
+
+      if hasWatch {
+        Column {
+          gap: 4
+          fill: width
+          Row {
+            align: center
+            fill: width
+            Text {
+              text: watch.charging ? "PT2 ${watch.battery}% CHG" : "PT2 ${watch.battery}%"
+              font: mono
+              bold: true
+              color: watch.charging ? yellow : (watch.battery <= 20 ? red : green)
+            }
+            Spacer { weight: 1 }
+            if watch.steps != null {
+              Text { text: narrowTile ? fmtNum(watch.steps) : "${fmtNum(watch.steps)} steps"; style: small; font: mono; color: foreground }
+            }
+            if !narrowTile && watch.bpm != null {
+              Text { text: "${watch.bpm} bpm"; style: small; font: mono; color: magenta }
+            }
+          }
+          Progress {
+            value: watch.battery
+            max: 100
+            height: 5
+            fill: width
+            color: watch.charging ? yellow : (watch.battery <= 20 ? red : green)
+          }
         }
       } else {
-        Text { text: "Tap for controls & Scout note"; style: small; color: muted; weight: 1; maxLines: 1 }
+        Column {
+          gap: 4
+          fill: width
+          Text {
+            text: watchLinked ? "Watch linked · install OmaTime 0.4.0 for telemetry" : (helperUp ? "Waiting for Pebble · tap to open Pebble app" : (hasHelper ? "Tap to start OmaTime bridge" : "Tap for OmaTime helper setup"))
+            style: small
+            color: muted
+            maxLines: 2
+          }
+          if !compactTile && len(slots) > 1 {
+            Row {
+              fill: width
+              Text { text: "${slots[1].label}: ${slots[1].value}"; style: small; font: mono; color: foreground; maxLines: 1 }
+            }
+          }
+        }
       }
-      if hasWatch && watch.page_name != null {
-        Text { text: watch.page_name; style: small; font: mono; color: accent }
+
+      Spacer { weight: 1 }
+
+      Row {
+        align: center
+        fill: width
+        if currentNote != "" {
+          Text { text: "NOTE: ${currentNote}"; style: small; font: mono; color: foreground; weight: 1; maxLines: 1 }
+        } else if len(slots) > 0 {
+          Text {
+            text: "${slots[0].label}: ${slots[0].value}"
+            style: small
+            font: mono
+            color: muted
+            weight: 1
+            maxLines: 1
+          }
+        } else {
+          Text { text: "Tap for controls & Scout note"; style: small; color: muted; weight: 1; maxLines: 1 }
+        }
+        if hasWatch && watch.page_name != null {
+          Text { text: watch.page_name; style: small; font: mono; color: accent }
+        }
       }
     }
   }
@@ -202,201 +491,225 @@ widget "omatime" {
       padding: 14
       fill: true
 
-      // Status & Watch Telemetry Card
-      Column {
-        gap: 8
-        padding: 12
+      Grid {
+        columns: wideScreen ? 2 : 1
+        gap: 12
         fill: width
-        background: surface
-        border: 1
-        borderColor: border
-        radius: 8 * corners
 
-        Row {
-          align: center
-          fill: width
-          Text { text: "PEBBLE TIME 2"; style: label; font: mono; color: accent }
-          Spacer { weight: 1 }
-          Text {
-            text: watchLinked ? "LINKED · ${round(pollAge)}s ago" : (helperUp ? "HELPER READY" : "HELPER STOPPED")
-            style: small
-            font: mono
-            color: watchLinked ? green : (helperUp ? yellow : red)
-          }
-        }
-
-        if hasWatch {
-          Row {
-            gap: 14
-            fill: width
-            Column {
-              weight: 1
-              Text { text: "BATTERY"; style: small; color: muted }
-              Text {
-                text: watch.charging ? "${watch.battery}% ⚡" : "${watch.battery}%"
-                style: title
-                font: mono
-                color: watch.charging ? yellow : (watch.battery <= 20 ? red : green)
-              }
-            }
-            Column {
-              weight: 1
-              Text { text: "STEPS"; style: small; color: muted }
-              Text { text: watch.steps != null ? fmtNum(watch.steps) : "—"; style: title; font: mono }
-            }
-            Column {
-              weight: 1
-              Text { text: "PULSE"; style: small; color: muted }
-              Text { text: watch.bpm != null ? "${watch.bpm}" : "—"; style: title; font: mono; color: magenta }
-            }
-          }
-          Row {
-            fill: width
-            Text { text: "Workspace: ${watch.page_name ?? "—"}"; style: small; color: muted; weight: 1 }
-            if watch.updated_at != null {
-              Text { text: "Updated ${fmtAgo(watch.updated_at, now)}"; style: small; color: muted }
-            }
-          }
-        } else {
-          Text { text: "No watch heartbeat yet. Open OmaTime 0.4.0 with Follow Omalauncher enabled."; style: small; color: muted }
-        }
-      }
-
-      // Theme & Palette Sync Card
-      Column {
-        gap: 8
-        padding: 12
-        fill: width
-        background: surface
-        border: 1
-        borderColor: border
-        radius: 8 * corners
-
-        Row {
-          align: center
-          fill: width
-          Text { text: "THEME SYNC"; style: label; font: mono; color: accent }
-          Spacer { weight: 1 }
-          Text { text: themeName; font: mono; bold: true }
-        }
-        if len(swatches) > 0 {
-          Row {
-            gap: 6
-            fill: width
-            for hex in swatches {
-              Box { weight: 1; height: 14; background: hex; radius: 3 * corners }
-            }
-          }
-        }
-        Row {
+        // Status & Watch Telemetry Card
+        Column {
           gap: 8
-          Button { text: "Change Theme"; onTap: launcher("style") }
-          Button {
-            text: "Sync Android Now"
-            onTap: {
-              run("mkdir -p ~/.cache/omatime && printf '%s' ${sh(androidPayload)} > ~/.cache/omatime/android.json.tmp && mv ~/.cache/omatime/android.json.tmp ~/.cache/omatime/android.json")
-              actionMsg = "Synced Android media/alarm/modes to bridge"
-              refresh()
-            }
-          }
-        }
-      }
-
-      // Dynamic Scout Note Card
-      Column {
-        gap: 8
-        padding: 12
-        fill: width
-        background: surface
-        border: 1
-        borderColor: border
-        radius: 8 * corners
-
-        Row {
-          align: center
+          padding: 12
           fill: width
-          Text { text: "SCOUT WATCH NOTE (32 CHARS)"; style: label; font: mono; color: accent }
-          Spacer { weight: 1 }
-          if currentNote != "" {
+          background: surface
+          border: 1
+          borderColor: border
+          radius: 8 * corners
+
+          Row {
+            align: center
+            fill: width
+            Text { text: "PEBBLE TIME 2"; style: label; font: mono; color: accent }
+            Spacer { weight: 1 }
             Text {
-              text: "CLEAR"
+              text: watchLinked ? "LINKED · ${round(pollAge)}s ago" : (helperUp ? "HELPER READY" : "HELPER STOPPED")
               style: small
               font: mono
-              color: red
+              color: watchLinked ? green : (helperUp ? yellow : red)
+            }
+          }
+
+          if hasWatch {
+            Row {
+              gap: 14
+              fill: width
+              Column {
+                weight: 1
+                Text { text: "BATTERY"; style: small; color: muted }
+                Text {
+                  text: watch.charging ? "${watch.battery}% ⚡" : "${watch.battery}%"
+                  style: title
+                  font: mono
+                  color: watch.charging ? yellow : (watch.battery <= 20 ? red : green)
+                }
+              }
+              Column {
+                weight: 1
+                Text { text: "STEPS"; style: small; color: muted }
+                Text { text: watch.steps != null ? fmtNum(watch.steps) : "—"; style: title; font: mono }
+              }
+              Column {
+                weight: 1
+                Text { text: "PULSE"; style: small; color: muted }
+                Text { text: watch.bpm != null ? "${watch.bpm}" : "—"; style: title; font: mono; color: magenta }
+              }
+            }
+            Row {
+              fill: width
+              Text { text: "Workspace: ${watch.page_name ?? "—"}"; style: small; color: muted; weight: 1 }
+              if watch.updated_at != null {
+                Text { text: "Updated ${fmtAgo(watch.updated_at, now)}"; style: small; color: muted }
+              }
+            }
+          } else {
+            Text { text: "No watch heartbeat yet. Open OmaTime with Follow Omalauncher enabled."; style: small; color: muted }
+          }
+
+          if helperUp && !watchLinked {
+            Text {
+              text: "Bridge is listening. If you rebooted, open the Pebble app to wake watch sync."
+              style: small
+              color: yellow
+            }
+          }
+
+          if pebbleApp != null {
+            Flow {
+              gap: 8
+              Button {
+                text: "Open ${pebbleApp.name}"
+                onTap: androidApp(pebbleApp.key)
+              }
+            }
+          }
+        }
+
+        // Theme & Palette Sync Card
+        Column {
+          gap: 8
+          padding: 12
+          fill: width
+          background: surface
+          border: 1
+          borderColor: border
+          radius: 8 * corners
+
+          Row {
+            align: center
+            fill: width
+            Text { text: "THEME SYNC"; style: label; font: mono; color: accent }
+            Spacer { weight: 1 }
+            Text { text: themeName; font: mono; bold: true }
+          }
+          if len(swatches) > 0 {
+            Row {
+              gap: 6
+              fill: width
+              for hex in swatches {
+                Box { weight: 1; height: 14; background: hex; radius: 3 * corners }
+              }
+            }
+          }
+          Flow {
+            gap: 8
+            Button { text: "Change Theme"; onTap: launcher("style") }
+            Button {
+              text: "Sync Android Now"
               onTap: {
-                run("rm -f ~/.cache/omatime/note.txt")
-                noteInput = ""
-                actionMsg = "Cleared Scout note"
+                run("mkdir -p ~/.cache/omatime && printf '%s' ${sh(androidPayload)} > ~/.cache/omatime/android.json.tmp && mv ~/.cache/omatime/android.json.tmp ~/.cache/omatime/android.json")
+                actionMsg = "Synced Android media/alarm/modes to bridge"
                 refresh()
               }
             }
           }
         }
-        if currentNote != "" {
-          Text { text: "Active: ${currentNote}"; font: mono; color: green }
-        }
-        Input {
-          text: noteInput
-          placeholder: "Push a live note to Scout workspace…"
-          clear: true
-          onChange: noteInput = value
-          onSubmit: {
-            run("mkdir -p ~/.cache/omatime && printf '%s\n' ${sh(value)} > ~/.cache/omatime/note.txt")
-            noteInput = ""
-            actionMsg = "Sent Scout note to watch"
-            refresh()
-          }
-        }
-      }
 
-      // Live Omalauncher Slots Card
-      Column {
-        gap: 6
-        padding: 12
-        fill: width
-        background: surface
-        border: 1
-        borderColor: border
-        radius: 8 * corners
-
-        Row {
-          align: center
+        // Dynamic Scout Note Card
+        Column {
+          gap: 8
+          padding: 12
           fill: width
-          Text { text: "OMALAUNCHER COMPLICATIONS"; style: label; font: mono; color: accent }
-          Spacer { weight: 1 }
-          Text {
-            text: "CLEAR CUSTOM"
-            style: small
-            font: mono
-            color: muted
-            onTap: {
-              run("rm -f ~/.cache/omatime/custom.json")
-              actionMsg = "Cleared custom slot override"
+          background: surface
+          border: 1
+          borderColor: border
+          radius: 8 * corners
+
+          Row {
+            align: center
+            fill: width
+            Text { text: "SCOUT WATCH NOTE (32 CHARS)"; style: label; font: mono; color: accent }
+            Spacer { weight: 1 }
+            if currentNote != "" {
+              Text {
+                text: "CLEAR"
+                style: small
+                font: mono
+                color: red
+                onTap: {
+                  run("rm -f ~/.cache/omatime/note.txt")
+                  noteInput = ""
+                  actionMsg = "Cleared Scout note"
+                  refresh()
+                }
+              }
+            }
+          }
+          if currentNote != "" {
+            Text { text: "Active: ${currentNote}"; font: mono; color: green }
+          }
+          Input {
+            text: noteInput
+            placeholder: "Push a live note to Scout workspace…"
+            clear: true
+            onChange: noteInput = value
+            onSubmit: {
+              run("mkdir -p ~/.cache/omatime && printf '%s\n' ${sh(value)} > ~/.cache/omatime/note.txt")
+              noteInput = ""
+              actionMsg = "Sent Scout note to watch"
               refresh()
             }
           }
         }
-        if len(slots) > 0 {
-          for s in slots {
-            Row {
-              fill: width
-              Text { text: s.label; font: mono; color: accent; width: 76 }
-              Text { text: s.value; font: mono; weight: 1; maxLines: 1 }
+
+        // Live Omalauncher Slots Card
+        Column {
+          gap: 6
+          padding: 12
+          fill: width
+          background: surface
+          border: 1
+          borderColor: border
+          radius: 8 * corners
+
+          Row {
+            align: center
+            fill: width
+            Text { text: "OMALAUNCHER COMPLICATIONS"; style: label; font: mono; color: accent }
+            Spacer { weight: 1 }
+            Text {
+              text: "CLEAR CUSTOM"
+              style: small
+              font: mono
+              color: muted
+              onTap: {
+                run("rm -f ~/.cache/omatime/custom.json")
+                actionMsg = "Cleared custom slot override"
+                refresh()
+              }
             }
           }
-        } else {
-          Text { text: "Start helper to populate calendar, media, alarm & status slots."; style: small; color: muted }
-        }
-        Input {
-          text: customInput
-          placeholder: "Override Status slot (e.g. BUILD PASSED)…"
-          clear: true
-          onChange: customInput = value
-          onSubmit: {
-            run("mkdir -p ~/.cache/omatime && python3 -c 'import json,sys; open(\"/root/.cache/omatime/custom.json\",\"w\").write(json.dumps({\"label\":\"OMA\",\"value\":sys.argv[1],\"ttl\":600}))' ${sh(value)}")
-            customInput = ""
-            actionMsg = "Updated custom Omalauncher slot"
-            refresh()
+          if len(slots) > 0 {
+            for s in slots {
+              Row {
+                fill: width
+                Text { text: s.label; font: mono; color: accent; width: 76 }
+                Text { text: s.value; font: mono; weight: 1; maxLines: 1 }
+              }
+            }
+          } else {
+            Text { text: "Start helper to populate calendar, media, alarm & status slots."; style: small; color: muted }
+          }
+          Input {
+            text: customInput
+            placeholder: "Override Status slot (e.g. BUILD PASSED)…"
+            clear: true
+            onChange: customInput = value
+            onSubmit: {
+              run("python3 -c ${sh(customSlotPy)} ${sh(value)}")
+              customInput = ""
+              actionMsg = "Updated custom Omalauncher slot"
+              refresh()
+            }
           }
         }
       }
@@ -411,7 +724,7 @@ widget "omatime" {
         borderColor: border
         radius: 8 * corners
 
-        Text { text: "BRIDGE & INSTALLER"; style: label; font: mono; color: accent }
+        Text { text: "BRIDGE & WATCHFACE"; style: label; font: mono; color: accent }
         if data != null {
           Text {
             text: "Helper v${data.helper_version ?? "?"} · CPU ${data.cpu ?? "—"}% (${data.cpu_source ?? "?"}) · RAM ${data.ram ?? "—"}% · Disk ${data.disk ?? "—"}% · Phone ${data.battery ?? "—"}%"
@@ -419,35 +732,42 @@ widget "omatime" {
             font: mono
             color: muted
           }
+        } else if !hasHelper {
+          Text {
+            text: "Place omatime.py in ~/Downloads or ~/.local/share/omatime to enable live theme sync and telemetry."
+            style: small
+            color: muted
+          }
         }
-        Row {
+        Flow {
           gap: 8
-          Button {
-            text: helperUp ? "Restart Bridge" : "Start Bridge"
-            onTap: {
-              userStopped = false
-              if helperUp {
-                actionMsg = "Restarting bridge…"
-                actionMsg = run("python3 /root/OmaTime/bridge/bridge-ctl.py restart")
-              } else {
-                actionMsg = "Starting bridge…"
-                actionMsg = run("python3 /root/OmaTime/bridge/bridge-ctl.py start")
+          if hasHelper {
+            Button {
+              text: helperUp ? "Restart Bridge" : "Start Bridge"
+              onTap: {
+                userStopped = false
+                if helperUp {
+                  actionMsg = "Restarting bridge…"
+                  actionMsg = run("python3 -c ${sh(bridgeCtlPy)} restart")
+                } else {
+                  actionMsg = "Starting bridge…"
+                  actionMsg = run("python3 -c ${sh(bridgeCtlPy)} start")
+                }
               }
             }
-          }
-          Button {
-            text: "Logs"
-            onTap: terminal("touch /tmp/omatime-bridge.log && tail -n 40 -F /tmp/omatime-bridge.log", "OmaTime Bridge")
-          }
-        }
-        Row {
-          gap: 8
-          Button {
-            text: "Install OmaTime 0.4.0 (.pbw)"
-            onTap: {
-              run("omalauncher share /root/OmaTime/OmaTime-0.4.0.pbw")
-              actionMsg = "Opened share sheet for OmaTime-0.4.0.pbw"
+            Button {
+              text: "Logs"
+              onTap: terminal("touch /tmp/omatime-bridge.log && tail -n 40 -F /tmp/omatime-bridge.log", "OmaTime Bridge")
             }
+          } else {
+            Button {
+              text: "Helper Setup Guide"
+              onTap: url("https://github.com/b1ue/OmaTime#optional-omalauncher-sync")
+            }
+          }
+          Button {
+            text: "Download OmaTime (.pbw)"
+            onTap: url("https://github.com/b1ue/OmaTime/raw/main/OmaTime-0.4.0.pbw")
           }
           if helperUp {
             Button {
@@ -456,7 +776,7 @@ widget "omatime" {
               onTap: {
                 userStopped = true
                 actionMsg = "Stopping bridge…"
-                actionMsg = run("python3 /root/OmaTime/bridge/bridge-ctl.py stop")
+                actionMsg = run("python3 -c ${sh(bridgeCtlPy)} stop")
               }
             }
           }
