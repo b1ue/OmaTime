@@ -190,6 +190,8 @@ os.replace(tmp, p)
   let liveWatch = data != null ? data.watch : null
   let watch = liveWatch ?? watchFile
   let lastSeen = watch != null ? watch.updated_at : null
+  let lastSeenAge = lastSeen != null ? fmtAgo(min(lastSeen, now), now) : ""
+  let lastSeenText = lastSeenAge == "now" ? "Last seen just now" : "Last seen ${lastSeenAge} ago"
   let hasWatch = watch != null && watch.battery != null && (watch.battery_until ?? 0) > now
   let watchLinked = liveWatch != null && liveWatch.connected && hasWatch
   let watchCharging = hasWatch && watch.charging && (watch.charging_until ?? 0) > now
@@ -450,7 +452,7 @@ os.replace(tmp, p)
           gap: 4
           fill: width
           Text {
-            text: lastSeen != null ? "Watch seen ${fmtAgo(lastSeen, now)} ago" : (helperUp ? "Waiting for watch telemetry" : (hasHelper ? "Tap to start OmaTime bridge" : "Tap for OmaTime helper setup"))
+            text: lastSeen != null ? lastSeenText : (helperUp ? "Waiting for watch telemetry" : (hasHelper ? "Tap to start OmaTime bridge" : "Tap for OmaTime helper setup"))
             style: small
             color: muted
             maxLines: 2
@@ -556,7 +558,7 @@ os.replace(tmp, p)
             Row {
               fill: width
               Text { text: watchPage ?? "Pebble"; style: small; color: muted; weight: 1 }
-              Text { text: "Last seen ${fmtAgo(lastSeen, now)} ago"; style: small; color: muted }
+              Text { text: lastSeenText; style: small; color: muted }
             }
           } else {
             Text { text: "No watch heartbeat yet. Open OmaTime with Follow Omalauncher enabled."; style: small; color: muted }
