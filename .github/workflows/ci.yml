@@ -1,0 +1,61 @@
+name: OmaTime CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Phone and settings
+        run: |
+          node tests/phone.js
+          node tests/favorites.js
+          node tests/helper.js
+          node tests/settings.js
+      - name: Omalauncher bridge
+        run: |
+          cmp bridge/omatime.py omatime.py
+          python3 tests/bridge_test.py
+      - name: Watch renderer and Health adapter
+        run: |
+          cc -O1 -DHOST -Wall -Wextra -Werror -fsanitize=address,undefined -no-pie src/c/render.c src/c/model.c tests/render_test.c -lm -o render-test
+          ./render-test
+          cc -DHOST -D_POSIX_C_SOURCE=200809L -Itests/health_stub src/c/model.c src/c/health_watch.c tests/health_watch_test.c -lm -o health-adapter-test
+          ./health-adapter-test
+
+  emery:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Set up the Pebble SDK
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pebble-tool"
+          "$RUNNER_TEMP/pebble-tool/bin/pip" install pebble-tool==5.5.1
+          "$RUNNER_TEMP/pebble-tool/bin/pebble" sdk install 4.44
+          "$RUNNER_TEMP/pebble-tool/bin/pebble" sdk activate 4.44
+          echo "$RUNNER_TEMP/pebble-tool/bin" >> "$GITHUB_PATH"
+      - name: Build the release assets
+        run: |
+          pebble build
+          python3 tools/package_release.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OmaTime-release-files
+          path: build/release/
+          if-no-files-found: error

@@ -1,12 +1,11 @@
 {
   "name": "omatime",
   "author": "b1ue",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "keywords": [
     "pebble-app"
   ],
-  "dependencies": {},
   "pebble": {
     "displayName": "OmaTime",
     "uuid": "4397f226-e7dc-44d9-ae38-db0c19e9eaa7",
@@ -81,7 +80,8 @@
       "WatchCharging",
       "WatchSteps",
       "WatchBpm",
-      "WatchPage"
+      "WatchPage",
+      "ShareHealth"
     ],
     "resources": {
       "media": []
@@ -105,14 +105,17 @@
       {
         "name": "LocalNetwork",
         "required": false,
-        "reason": "To read theme and system percentages from your optional OmaTime helper on this phone."
+        "reason": "To sync themes and complications and report watch telemetry to your optional helper on this phone."
       },
       {
         "name": "Health",
         "required": false,
-        "reason": "To show your steps, pulse and sleep when you choose health readings."
+        "reason": "To show health readings on the watch and share steps and pulse with the local helper if you opt in."
       }
     ],
     "configPage": "config.html"
+  },
+  "devDependencies": {
+    "jsdom": "31.3.0"
   }
 }

@@ -60,15 +60,36 @@ assert.equal(sp[0].OmaIndex,0);assert.equal(sp[0].OmaValue,'14:00 STANDUP');asse
 assert.equal(sp[1].OmaIndex,2);assert.equal(sp[1].OmaValue,'--');assert.equal(sp[1].OmaUntil,0);
 assert.equal(sp[2].OmaIndex,3);assert.equal(sp[2].OmaLabel,'AGENTS');assert.equal(sp[2].OmaValue,'CODEX+AGY');
 
-let posted=[];
+let posted=[], tick=now;
 const link2=h.create((url,cb,limit)=>requests.push({url,cb,limit}),x=>sent.push(x),
-   (fn,ms)=>{let j={fn,ms};jobs.push(j);return j;},j=>{j.cancelled=true},()=>now,
-   (url,body)=>posted.push({url,body}));
+   (fn,ms)=>{let j={fn,ms};jobs.push(j);return j;},j=>{j.cancelled=true},()=>tick,
+   (url,body,limit,done)=>posted.push({url,body,done}));
 link2.reset({AutoTheme:1,Home:6,Order:1234567,Comp1:21,Comp2:0,Comp3:24});
-last().cb(v3);
+let locationReply;
+link2.findLocation(value => locationReply = value);
+last().cb(fixture);
+assert.equal(locationReply,undefined);
+assert.equal(pending().ms,3000);
+pending().fn();
+last().cb({...v3, location:{...v3.location,age_s:599}});
 assert(link2.state().includes('lcars (live palette)'));
+assert.deepEqual(locationReply,{lat:35.02,lon:-81.89});
 assert.deepEqual(link2.location(),{lat:35.02,lon:-81.89});
-link2.reportWatch({battery:87,charging:false,steps:5000,bpm:72,page:6,connected:true});
+tick++;
+assert.equal(link2.location(),null);
+
+const watch = {battery:87,charging:false,steps:5000,bpm:72,page:6,connected:true};
+link2.reportWatch(watch);
 assert.equal(posted.length,1);
-assert.equal(posted[0].body.battery,87);
+assert.deepEqual(posted[0].body,{battery:87,charging:false,page:6,connected:true,health_shared:false});
+posted[0].done();
+link2.reset({AutoTheme:1,ShareHealth:1,Home:6});
+link2.reportWatch(watch);
+assert.deepEqual(posted[1].body,{battery:87,charging:false,page:6,connected:true,
+  health_shared:true,health:{steps:5000,bpm:72}});
+link2.reportWatch({...watch,page:5}); // Would be queued behind the in-flight reading.
+link2.reset({AutoTheme:0,ShareHealth:1,Home:6});
+assert.equal(posted.length,2);
+posted[1].done();
+assert.deepEqual(posted[2].body,{health_shared:false});
 console.log('Helper link: fast/slow visibility cadence, independent sample ages, warm-up, retry, opt-out, dynamic palette, Oma slots and watch telemetry passed.');

@@ -1,10 +1,14 @@
-# OmaTime • 0.4.0
+# OmaTime • 0.4.1
 
-An independent Omarchy-inspired Pebble Time 2 watch face by b1ue. Targets Emery's rectangular 200 × 228, 64-color display. Includes C watch code, PebbleKit JS, a bundled settings page, and deep Omalauncher integration (bridge helper v3.0.0 + companion widget `omalauncher/omatime.owl`). No separate companion app, account or API key is needed for personal use.
+An independent Omarchy-inspired Pebble Time 2 watch face by b1ue. Targets Emery's rectangular 200 × 228, 64-color display. Includes C watch code, PebbleKit JS, a bundled settings page, and optional Omalauncher integration with a Python helper and companion widget. No separate companion app, account or API key is needed for personal use.
 
 ![Seven workspaces with example data](previews/theme-0.png)
 
-[Download OmaTime 0.4.0](https://github.com/b1ue/OmaTime/raw/main/OmaTime-0.4.0.pbw) · [Omalauncher helper v3.0.0](https://raw.githubusercontent.com/b1ue/OmaTime/main/omatime.py) · [Omalauncher companion widget](https://raw.githubusercontent.com/b1ue/OmaTime/main/omalauncher/omatime.owl) · [Pebble Store assets](store-assets/) · [0.3.5](https://github.com/b1ue/OmaTime/tree/c2ba676852ae84df4ea7248a5489446aa27fd73f) · [Earlier archives](https://github.com/b1ue/OmaTime/tree/44a57ef0a4d58c1ae579a92c09450f4b95334ff0)
+[Latest GitHub release and downloads](https://github.com/b1ue/OmaTime/releases/latest) · [Omalauncher setup](omalauncher/README.md) · [Pebble Store assets](store-assets/) · [0.4.0 release](https://github.com/b1ue/OmaTime/releases/tag/v0.4.0) · [Earlier archives](https://github.com/b1ue/OmaTime/tree/44a57ef0a4d58c1ae579a92c09450f4b95334ff0)
+
+## 0.4.1
+
+The companion shows when it last heard from the watch and expires older readings. Sharing steps and pulse requires a separate opt-in, and helper 3.1 keeps those readings in memory. Live weather waits briefly for a fresh Omalauncher location when Pebble geolocation fails. The companion's **Refresh metrics** button requests a short sampling window.
 
 ## 0.4.0 Full Omalauncher integration
 
@@ -99,7 +103,7 @@ If you want to compare, enable **Weather and terrain** and **Use local ridgeline
 
 ## Install and choose your workspaces
 
-1. Open the included OmaTime-0.3.5.pbw with the Pebble app on your paired phone. Keep the .pbw extension. This build uses the same watch face ID as previous releases, so it updates that installation. Keep your earlier installer if you want the earlier build. The existing theme numbers and settings key are preserved.
+1. Download the `.pbw` from the [latest GitHub release](https://github.com/b1ue/OmaTime/releases/latest) and open it with the Pebble app on your paired phone. Keep the `.pbw` extension. The same watch face ID updates the existing installation and preserves its theme and workspace preferences.
 2. Select OmaTime on the watch. In the Pebble phone app, open the face settings. Check the pages you want and use the arrows to reorder them. Choose Home and save. At least one page stays enabled. Removing Home selects the first remaining page.
 3. Shake your wrist or give the watch a firm physical tap to advance. Allow 1.25 seconds between gestures. The default return delay is 15 seconds. Choose Never to stay on the current page until the face restarts or settings change. With shake off, use Home to choose the page.
 4. Enable **Weather and terrain** and save if you want live data. Allow location and internet access for the face. **Use local ridgelines** adds one (Classic) or two (Layered) panorama requests. Turn it off to retain the original landscape while using weather and Topo.
@@ -118,7 +122,7 @@ The header uses numbered boxes for one to three enabled pages. Four to seven pag
 
 ## Optional Omalauncher sync
 
-The watch face works independently of the helper. To match an Android phone running Omalauncher, copy **bridge/omatime.py** into the Linux session on that same phone. Use a folder visible in the Linux session. The command below assumes the file is in its Downloads directory.
+The watch face works independently of the helper. Download the versioned bundle from the [latest GitHub release](https://github.com/b1ue/OmaTime/releases/latest) for the matching `.pbw`, helper and widget. Follow the [companion setup guide](omalauncher/README.md) to install all three. To run only the helper, place the release's `omatime.py` in the Omalauncher Linux Downloads folder and run it on the same Android phone as the Pebble app.
 
 ~~~sh
 python3 ~/Downloads/omatime.py
@@ -126,7 +130,9 @@ python3 ~/Downloads/omatime.py
 
 Python 3 is required. The script uses only the standard library. Check the theme name printed on launch and leave the session running. Enable **Follow Omalauncher** in OmaTime settings, allow **Local Network**, and save. The phone checks roughly once per minute on ordinary pages, and every 10 seconds on System or Complications with helper metrics. The settings page reports the helper status. Select a manual fallback palette as well.
 
-The helper reads ~/.local/state/omarchy/current/theme.name, calls the Omalauncher battery command and samples Linux process and storage statistics. It serves the theme name, aggregate percentages, sample ages, and CPU source/window/status over plain HTTP on 127.0.0.1 port 17421 at /omatime/v1. Other apps on the same phone could read the endpoint without authentication. The helper does not receive coordinates or notes. Stop it with Ctrl+C or disable Follow Omalauncher to stop polling. A temporary failure preserves fresh cached values; stale values expire independently. An unsupported theme or expired link restores the manual palette. Android background restrictions, isolated networking or permissions can interrupt the feed. If you see NO SYNC, check that the script is still running on the same phone and that Local Network is allowed. Physical phone integration still needs verification.
+The helper serves theme, system, complication and watch readings over plain HTTP on `127.0.0.1:17421`. Other apps on the same phone with loopback access can read the endpoint. The helper can supply a recent Omalauncher fix for weather and terrain when both **Follow Omalauncher** and **Weather and terrain** are enabled. If you see NO SYNC, check that the helper is running on the same phone and that Local Network is allowed.
+
+Watch battery, charging state and the active workspace are cached in `~/.cache/omatime/watch.json`. **Share steps and pulse with Omalauncher** is off by default. Helper 3.1 serves those readings from memory and removes health fields from the old cache on startup. Turn sharing off to clear readings when the helper is reachable. Readings also expire on their own. The companion shows when it last received telemetry.
 
 ## Palettes
 
@@ -144,21 +150,24 @@ The face asks for updates about every 30 minutes while active, plus on startup, 
 
 ## Building and testing
 
-Built with Pebble Tool 5.5.0 and SDK 4.44 on Linux. See [Pebble SDK setup](https://developer.repebble.com/sdk/). No npm packages are required. Run from the directory with package.json.
+Built with Pebble Tool 5.5.1 and SDK 4.44 on Linux. The watch build uses no project npm packages. Run from the directory containing `package.json`. [Pebble SDK setup](https://developer.repebble.com/sdk/)
 
 ~~~sh
 pebble build
+python3 tools/package_release.py
 pebble install --emulator emery
 pebble emu-tap --emulator emery
 pebble emu-app-config --emulator emery --uuid 4397f226-e7dc-44d9-ae38-db0c19e9eaa7
 ~~~
 
-The SDK writes a .pbw under build. The SDK uses major/minor in the watch executable and the detailed version label in the package. Keep the UUID when updating. This build increments the detailed package version and keeps all existing theme IDs and the same watch face UUID. The SDK's display-size checks flag three Emery-specific references by design. The stock ARM linker also emits its LOAD segment RWX warning, as it does on the SDK starter project.
+The SDK writes a `.pbw` under `build/`. The packaging script checks the version and UUID and collects the files for a GitHub release under `build/release/`. GitHub Actions runs the host tests and builds the Emery release files for each pull request. The stock ARM linker emits its LOAD segment RWX warning, as it does on the SDK starter project.
 
 ~~~sh
 node tests/phone.js
 node tests/favorites.js
 node tests/helper.js
+npm ci
+node tests/settings.js
 python3 tests/bridge_test.py
 cc -O1 -DHOST -Wall -Wextra -Werror -fsanitize=address,undefined -no-pie src/c/render.c src/c/model.c tests/render_test.c -lm -o render-test
 ./render-test
@@ -175,7 +184,7 @@ cc -DHOST src/c/render.c src/c/model.c tools/ridge_compare.c -lm -o ridge-compar
 node tools/ridge_compare.js rolling ./ridge-compare 0 > comparison.ppm
 ~~~
 
-The script also accepts valley and flat fixtures. Both renderings share the stored base samples from Open-Meteo, with extra samples used by Layered. Preview clock and weather are examples. The optional settings form test uses jsdom 26. Install it in a development environment and run node tests/settings.js. The watch build does not require jsdom.
+The script also accepts valley and flat fixtures. Both renderings share the stored base samples from Open-Meteo, with extra samples used by Layered. Preview clock and weather are examples.
 
 ## Credits
 

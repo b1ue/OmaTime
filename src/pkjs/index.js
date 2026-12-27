@@ -13,6 +13,7 @@ var defaults = {
   Animate: 1,
   Local: 1,
   AutoTheme: 0,
+  ShareHealth: 0,
   RidgeStyle: 0,
   Comp1: 0,
   Comp2: 1,
@@ -29,6 +30,7 @@ function settings(input) {
                               1;
     s[k] = typeof v === 'number' && v >= 0 && v <= max && v === Math.floor(v) ? v : defaults[k];
   });
+  if (!s.AutoTheme) s.ShareHealth = 0;
   // Accept only an ordered subset of the seven pages. Home must be enabled.
   var order = String(input && input.Order || 12345);
   if (!/^[1-7]{1,7}$/.test(order) || /(.).*\1/.test(order)) order = '12345';
@@ -100,14 +102,24 @@ function get(url, callback, limit) {
     finish(null);
   }
 }
-function post(url, body, limit) {
+function post(url, body, limit, done) {
+  var ended = false;
+  function finish() {
+    if (ended) return;
+    ended = true;
+    clearTimeout(timer);
+    done();
+  }
+  var timer = setTimeout(finish, limit);
   try {
     var req = new XMLHttpRequest();
+    req.onload = req.onerror = req.ontimeout = req.onabort = finish;
     req.open('POST', url, true);
     req.setRequestHeader('Content-Type', 'application/json');
-    req.timeout = limit || 2500;
+    req.timeout = limit;
     req.send(JSON.stringify(body));
   } catch (e) {
+    finish();
   }
 }
 function now() {
@@ -117,7 +129,7 @@ function update(force) {
   if (!prefs.Live || busy || (!force && now() - last < 120)) return;
   busy = true;
   last = now();
-  var id = serial, located = false;
+  var id = serial, located = false, waitingFallback = false;
   function current() {
     return id === serial && prefs.Live;
   }
@@ -127,15 +139,18 @@ function update(force) {
     send({Status: status});
   }
   function failed() {
-    if (!located) {
-      var fallback = prefs.AutoTheme && helperLink.location();
+    if (!current() || located || waitingFallback) return;
+    clearTimeout(timer);
+    waitingFallback = true;
+    helperLink.findLocation(function(fallback) {
+      if (!current() || located) return;
       if (fallback) {
         location({coords: {latitude: fallback.lat, longitude: fallback.lon}});
-        return;
+      } else {
+        located = true;
+        finish(2);
       }
-      located = true;
-      finish(2);
-    }
+    });
   }
   var timer = setTimeout(failed, 30000);
   function location(pos) {
@@ -206,14 +221,14 @@ function update(force) {
     failed();
   }
 }
-// Only read/report to the loopback endpoint. User data never leaves here.
+// Bridge requests stay on the phone's loopback interface.
 var helperLink = helper.create(get, send, setTimeout, clearTimeout, now, post);
 var nativeFavorites = favorites.create(Pebble, send);
 Pebble.addEventListener('ready', function() {
   send(prefs);
   nativeFavorites.start(prefs);
-  update(false);
   helperLink.reset(prefs);
+  update(false);
 });
 function pickKey(payload, name, num) {
   return payload[name] !== undefined ? payload[name] : payload[num];
@@ -254,8 +269,8 @@ Pebble.addEventListener('configmessage', function(e) {
     busy = false;
     send(prefs);
     nativeFavorites.start(prefs);
-    update(true);
     helperLink.reset(prefs);
+    update(true);
   }
   e.respond({settings: prefs, helper: helperLink.state()});
 });

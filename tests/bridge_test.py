@@ -1,4 +1,4 @@
-"""Fixture and integration regressions for the read-only Omalauncher helper."""
+"""Fixture and loopback integration regressions for the Omalauncher helper."""
 import importlib.util
 import json
 import tempfile
@@ -97,7 +97,10 @@ class TestCpu(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as td:
                     watch_file = Path(td) / "watch.json"
                     with patch.object(om, "WATCH_CACHE", watch_file):
-                        body = json.dumps({"battery": 84, "charging": False, "steps": 4321, "bpm": 72, "page": 1}).encode()
+                        body = json.dumps({
+                            "battery": 84, "charging": False, "page": 1,
+                            "health_shared": True, "health": {"steps": 4321, "bpm": 72},
+                        }).encode()
                         preq = urllib.request.Request(
                             "http://127.0.0.1:%d/omatime/v1/watch" % server.server_port,
                             data=body,
@@ -109,6 +112,8 @@ class TestCpu(unittest.TestCase):
                         saved = json.loads(watch_file.read_text())
                         self.assertEqual(saved["battery"], 84)
                         self.assertEqual(saved["page_name"], "Shell")
+                        self.assertNotIn("steps", saved)
+                        self.assertNotIn("bpm", saved)
                         sreq = urllib.request.Request(
                             "http://127.0.0.1:%d/omatime/v1/status" % server.server_port,
                             headers={"Host": "127.0.0.1:17421"},
@@ -120,6 +125,59 @@ class TestCpu(unittest.TestCase):
             finally:
                 server.shutdown()
                 thread.join(timeout=2)
+
+    def test_watch_readings_expire_and_clear(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(om.time, "time") as clock:
+            watch_file = Path(root) / "watch.json"
+            clock.return_value = 1800000000
+            sampler = om.Sampler("stat", notify_low_battery=False)
+            with patch.object(om, "WATCH_CACHE", watch_file):
+                report = {"battery": 84, "steps": 100, "bpm": 72}
+                self.assertTrue(sampler.record_watch(report))
+                self.assertNotIn("steps", sampler.response(is_watch_poll=False)["watch"])
+                sampler.record_watch({"battery": 84, "health_shared": True, "health": {"steps": 100, "bpm": 72}})
+                clock.return_value += 120
+                watch = sampler.response(is_watch_poll=False)["watch"]
+                self.assertNotIn("bpm", watch)
+                self.assertEqual(watch["steps"], 100)
+                self.assertEqual(watch["battery"], 84)
+
+                sampler.record_watch({"battery": 83, "health_shared": True})
+                self.assertNotIn("steps", sampler.response(is_watch_poll=False)["watch"])
+                sampler.record_watch({"battery": 84, "health_shared": True, "health": {"steps": 100, "bpm": 72}})
+                last_seen = sampler.watch_state["updated_at"]
+                self.assertTrue(sampler.record_watch({"health_shared": False}))
+                watch = sampler.response(is_watch_poll=False)["watch"]
+                self.assertNotIn("bpm", watch)
+                self.assertNotIn("steps", watch)
+                self.assertEqual(watch["updated_at"], last_seen)
+
+                clock.return_value += 180
+                self.assertNotIn("battery", sampler.response(is_watch_poll=False)["watch"])
+                watch_file.write_text(json.dumps(report), encoding="utf-8")
+                om.clean_watch_cache(watch_file)
+                self.assertEqual(json.loads(watch_file.read_text()), {"battery": 84})
+
+    def test_passive_status_does_not_keep_sampler_awake(self):
+        sampler = om.Sampler("stat")
+        before = sampler.last_request
+        with patch.object(om.time, "monotonic", return_value=before + om.ACTIVE_FOR + 1):
+            sampler.response(is_watch_poll=False)
+            self.assertEqual(sampler.last_request, before)
+            self.assertIsNone(sampler.last_watch_poll)
+            self.assertFalse(sampler.wake.is_set())
+            sampler.response(is_watch_poll=False, request_metrics=True)
+            self.assertGreater(sampler.fast_until, sampler.last_request)
+            self.assertIsNone(sampler.last_watch_poll)
+            self.assertTrue(sampler.wake.is_set())
+
+    def test_location_uses_time_of_fix(self):
+        sampler = om.Sampler("stat")
+        with patch.object(om.time, "time", return_value=1800000000):
+            sampler.extras["location"] = ({"lat": 35, "lon": -82, "time": 1799999401}, time.monotonic())
+            self.assertEqual(sampler.response()["location"]["age_s"], 599)
+            sampler.extras["location"][0]["time"] -= 1
+            self.assertIsNone(sampler.response()["location"])
 
     def test_palette_extraction_dark_and_light(self):
         dark_toml = 'mode = "dark"\nbackground = "#000000"\nforeground = "#AAAAAA"\naccent = "#00AA00"\nyellow = "#FFFF55"\n'

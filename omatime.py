@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OmaTime 0.4.0: cached loopback telemetry, dynamic theme palettes, and Omalauncher bridge."""
+"""OmaTime 0.4.1: cached loopback telemetry, dynamic theme palettes, and Omalauncher bridge."""
 import argparse
 from collections import deque
 from datetime import datetime
@@ -42,7 +42,9 @@ TTLS = {
     "airpods": 120,
     "agents": 60,
 }
-HELPER_VERSION = "3.0.0"
+WATCH_TTLS = {"battery": 180, "charging": 180, "page": 180, "steps": 180, "bpm": 120}
+HEALTH_FIELDS = ("steps", "bpm")
+HELPER_VERSION = "3.1.0"
 
 PAGE_NAMES = (
     "Ridgeline", "Shell", "Topo", "Scout", "System", "Health", "Complications"
@@ -311,10 +313,12 @@ def location_info():
         and math.isfinite(lat) and math.isfinite(lon)
         and abs(lat) <= 90 and abs(lon) <= 180
     ):
+        stamp = v.get("time")
+        now = time.time()
         return {
             "lat": round(float(lat), 4),
             "lon": round(float(lon), 4),
-            "time": int(v.get("time") or time.time()),
+            "time": int(stamp) if type(stamp) in (int, float) and 0 < stamp <= now + 30 else int(now),
         }
     return None
 
@@ -499,6 +503,32 @@ def atomic_write_json(path, payload):
         pass
 
 
+def drop_health(snapshot):
+    for key in HEALTH_FIELDS:
+        snapshot.pop(key, None)
+        snapshot.pop(key + "_until", None)
+
+
+def clean_watch_cache(path):
+    snapshot, _ = read_json_if_fresh(path, max_age=None)
+    if snapshot and any(key in snapshot or key + "_until" in snapshot for key in HEALTH_FIELDS):
+        drop_health(snapshot)
+        atomic_write_json(path, snapshot)
+
+
+def fresh_watch(snapshot, now):
+    if snapshot is None:
+        return None
+    for key in WATCH_TTLS:
+        expiry = key + "_until"
+        if snapshot.get(expiry, 0) <= now:
+            snapshot.pop(key, None)
+            snapshot.pop(expiry, None)
+    if "page" not in snapshot:
+        snapshot.pop("page_name", None)
+    return snapshot
+
+
 class CpuMeter:
     def __init__(self, source="auto", proc=PROC, launcher=None, clock=time.monotonic):
         self.mode = source
@@ -672,10 +702,10 @@ class Sampler:
     def run_phone(self):
         """Dedicated worker for Omalauncher CLI calls so slow IPC never delays CPU sampling."""
         jobs = (
+            ("location", location_info, 180),
             ("battery", battery_info, 30),
             ("calendar", calendar_next, 60),
             ("environment", environment_info, 60),
-            ("location", location_info, 180),
             ("airpods", airpods_info, 45),
         )
         while not self.stop_event.is_set():
@@ -780,72 +810,65 @@ class Sampler:
             return False
         now_mono = time.monotonic()
         now_wall = int(time.time())
-        clean = {}
         bat = payload.get("battery")
-        if isinstance(bat, int) and not isinstance(bat, bool) and 0 <= bat <= 100:
-            clean["battery"] = bat
-        if isinstance(payload.get("charging"), bool):
-            clean["charging"] = payload["charging"]
-        steps = payload.get("steps")
-        if isinstance(steps, int) and not isinstance(steps, bool) and 0 <= steps <= 500000:
-            clean["steps"] = steps
-        bpm = payload.get("bpm")
-        if isinstance(bpm, int) and not isinstance(bpm, bool) and 20 <= bpm <= 255:
-            clean["bpm"] = bpm
-        page = payload.get("page")
-        if isinstance(page, int) and not isinstance(page, bool) and 0 <= page < len(PAGE_NAMES):
-            clean["page"] = page
-            clean["page_name"] = PAGE_NAMES[page]
-        if isinstance(payload.get("connected"), bool):
-            clean["connected"] = payload["connected"]
-        else:
-            clean["connected"] = True
-        if not clean:
+        if "battery" not in payload and payload.get("health_shared") is False:
+            with self.lock:
+                if self.watch_state is not None:
+                    drop_health(self.watch_state)
+            return True
+        if type(bat) is not int or not 0 <= bat <= 100:
             return False
+        # Each report is a snapshot. Missing readings may no longer be available.
+        snapshot = {"battery": bat}
+        if isinstance(payload.get("charging"), bool):
+            snapshot["charging"] = payload["charging"]
+        health = payload.get("health")
+        if payload.get("health_shared") is True and isinstance(health, dict):
+            steps, bpm = health.get("steps"), health.get("bpm")
+            if type(steps) is int and 0 <= steps <= 500000:
+                snapshot["steps"] = steps
+            if type(bpm) is int and 20 <= bpm <= 255:
+                snapshot["bpm"] = bpm
+        page = payload.get("page")
+        if type(page) is int and 0 <= page < len(PAGE_NAMES):
+            snapshot["page"] = page
+            snapshot["page_name"] = PAGE_NAMES[page]
+        for key, ttl in WATCH_TTLS.items():
+            if key in snapshot:
+                snapshot[key + "_until"] = now_wall + ttl
+        snapshot.update(updated_at=now_wall, theme=theme(), connected=payload.get("connected") is not False)
+        saved = dict(snapshot)
+        drop_health(saved)
         with self.lock:
             prev_page = (self.watch_state or {}).get("page")
-            merged = dict(self.watch_state or {})
-            merged.update(clean)
-            merged["updated_at"] = now_wall
-            merged["theme"] = theme()
-            self.watch_state = merged
+            self.watch_state = snapshot
             self.watch_at = now_mono
-            self.last_watch_poll = now_mono
+            atomic_write_json(WATCH_CACHE, saved)
             should_log = (
                 self.last_watch_log == 0.0
-                or prev_page != merged.get("page")
+                or prev_page != snapshot.get("page")
                 or now_mono - self.last_watch_log >= 300
             )
             if should_log:
                 self.last_watch_log = now_mono
             should_notify = (
                 self.notify_low_battery
-                and "battery" in merged
-                and merged["battery"] <= 15
-                and not merged.get("charging", False)
-                and now_mono - self.last_low_notify > 3600
+                and bat <= 15
+                and snapshot.get("charging") is False
+                and (not self.last_low_notify or now_mono - self.last_low_notify >= 3600)
             )
             if should_notify:
                 self.last_low_notify = now_mono
-        atomic_write_json(WATCH_CACHE, merged)
         if should_log:
             ts = datetime.now().strftime("%H:%M:%S")
-            parts = []
-            if "battery" in merged:
-                parts.append(f"{merged['battery']}%{' chg' if merged.get('charging') else ''}")
-            if "page_name" in merged:
-                parts.append(merged["page_name"])
-            if "steps" in merged:
-                parts.append(f"{merged['steps']} steps")
-            if "bpm" in merged:
-                parts.append(f"{merged['bpm']} bpm")
-            print(f"[{ts}] watch telemetry: {' · '.join(parts)}", flush=True)
+            charging = " chg" if snapshot.get("charging") else ""
+            print(f"[{ts}] watch telemetry: {bat}%{charging} · {snapshot.get('page_name', 'unknown page')}", flush=True)
         if should_notify:
             cmd = launcher_command()
             if cmd:
                 try:
                     subprocess.Popen(
-                        [cmd, "notify", "Pebble Low Battery", f"{merged['battery']}% remaining"],
+                        [cmd, "notify", "Pebble Low Battery", f"{bat}% remaining"],
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
                     )
@@ -853,15 +876,18 @@ class Sampler:
                     pass
         return True
 
-    def response(self, is_watch_poll=True):
+    def response(self, is_watch_poll=True, request_metrics=False):
         now = time.monotonic()
+        wall = time.time()
         with self.lock:
             gap = now - self.last_request
             was_idle = gap > ACTIVE_FOR
             was_fast = now < self.fast_until
-            if gap <= FAST_FOR or was_idle:
-                self.fast_until = now + FAST_FOR
-            self.last_request = now
+            sampling_requested = is_watch_poll or request_metrics
+            if sampling_requested:
+                if request_metrics or gap <= FAST_FOR or was_idle:
+                    self.fast_until = now + FAST_FOR
+                self.last_request = now
             log_poll = False
             if is_watch_poll:
                 prev_poll = self.last_watch_poll
@@ -888,12 +914,17 @@ class Sampler:
             cal, _ = self._fresh_extra("calendar", now)
             env, _ = self._fresh_extra("environment", now)
             loc, loc_age = self._fresh_extra("location", now)
+            if loc:
+                loc_age = max(loc_age, round(wall - loc["time"], 1))
+                if loc_age >= TTLS["location"]:
+                    loc = None
             pods_cli, _ = self._fresh_extra("airpods", now)
             agents, _ = self._fresh_extra("agents", now)
-            watch_copy = dict(self.watch_state) if self.watch_state else None
+            current_watch = fresh_watch(self.watch_state, wall)
+            watch_copy = dict(current_watch) if current_watch else None
             watch_age = round(max(0.0, now - self.watch_at), 1) if self.watch_at is not None else None
             poll_age = round(max(0.0, now - self.last_watch_poll), 1) if self.last_watch_poll is not None else None
-        if was_idle or faster:
+        if sampling_requested and (was_idle or faster):
             self.wake.set()
         if log_poll:
             ts = datetime.now().strftime("%H:%M:%S")
@@ -948,8 +979,10 @@ class Feed(BaseHTTPRequestHandler):
         if self.path == "/omatime/v1":
             self._send_json(200, self.server.sampler.response(is_watch_poll=True))
             return
-        if self.path == "/omatime/v1/status":
-            self._send_json(200, self.server.sampler.response(is_watch_poll=False))
+        if self.path in ("/omatime/v1/status", "/omatime/v1/metrics"):
+            self._send_json(200, self.server.sampler.response(
+                is_watch_poll=False, request_metrics=self.path.endswith("/metrics")
+            ))
             return
         self.send_error(404)
 
@@ -1008,6 +1041,7 @@ def main():
             sampler.stop()
         return
     with ThreadingHTTPServer(("127.0.0.1", PORT), Feed) as server:
+        clean_watch_cache(WATCH_CACHE)
         server.daemon_threads = True
         server.sampler = sampler
         t = theme()
