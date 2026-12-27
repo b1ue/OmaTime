@@ -3,6 +3,7 @@ var favorites = require('./favorites');
 var URL = 'http://127.0.0.1:17421/omatime/v1';
 var WATCH_URL = 'http://127.0.0.1:17421/omatime/v1/watch';
 var OMA_FIRST = 21, OMA_COUNT = 4;
+var LOCATION_TTL = 600;
 var themes = ['tokyo-night','gruvbox','hackerman','retro-82','catppuccin','vantablack','saule',
               'everforest','dot-matrix','ibm-ansi','nord','kanagawa','rose-pine','ristretto',
               'jade-horse','miasma'];
@@ -93,8 +94,10 @@ function slotPackets(reply, now, wanted) {
 }
 function create(get, send, timer, cancel, now, post) {
   var generation = 0, pending = null, busy = false, enabled = false, fast = false;
-  var failures = 0, status = 'Off', ready = false, wantedSlots = [], lastLoc = null, lastLocAt = 0;
+  var failures = 0, status = 'Off', ready = false, wantedSlots = [];
+  var lastLoc = null, lastLocAt = 0, waitingForLocation = null, retriedLocation = false;
   var lastWatchPost = 0, lastWatchPage = -1;
+  var shareHealth = false, posting = false, pendingWatch = null;
   function clear(){ if (pending !== null) cancel(pending); pending = null; }
   function schedule(ms) { clear(); if (enabled) pending = timer(poll, ms); }
   function poll() {
@@ -112,12 +115,14 @@ function create(get, send, timer, cancel, now, post) {
         var msg = packet(reply, t);
         send(msg);
         slotPackets(reply, t, wantedSlots).forEach(send);
-        if (reply.location && typeof reply.location.lat === 'number' &&
-            typeof reply.location.lon === 'number' &&
-            isFinite(reply.location.lat) && isFinite(reply.location.lon) &&
-            (reply.location.age_s === undefined || reply.location.age_s < 600)) {
-          lastLoc = {lat: reply.location.lat, lon: reply.location.lon};
-          lastLocAt = t;
+        var fix = reply.location;
+        if (fix && typeof fix.lat === 'number' && Math.abs(fix.lat) <= 90 &&
+            typeof fix.lon === 'number' && Math.abs(fix.lon) <= 180 &&
+            typeof fix.age_s === 'number' && fix.age_s >= 0 && fix.age_s < LOCATION_TTL) {
+          lastLoc = {lat: fix.lat, lon: fix.lon};
+          lastLocAt = t - Math.ceil(fix.age_s);
+        } else {
+          lastLoc = null;
         }
         var themeText = msg.SyncTheme >= 0 ? themes[msg.SyncTheme]
             : msg.SyncPalette ? String(reply.theme || 'custom') + ' (live palette)'
@@ -139,15 +144,34 @@ function create(get, send, timer, cancel, now, post) {
         if (fast) send({BridgePulse: 1});
         schedule(Math.min(fast ? 30000 : 60000, (fast ? 5000 : 15000) * Math.pow(2, Math.min(failures - 1, 3))));
       }
+      var onLocation = waitingForLocation;
+      var fixForWeather = location();
+      if (onLocation && !fixForWeather && !retriedLocation && reply && reply.version === 1) {
+        retriedLocation = true;
+        schedule(3000);
+        return;
+      }
+      waitingForLocation = null;
+      if (onLocation) onLocation(fixForWeather);
     }, 3500);
   }
   function reset(prefs) {
     generation++; clear(); busy = false; failures = 0; ready = false;
+    waitingForLocation = null;
+    var wasSharing = shareHealth;
     enabled = !!prefs.AutoTheme;
+    shareHealth = enabled && !!prefs.ShareHealth;
+    if (!enabled) pendingWatch = null;
+    if (wasSharing !== shareHealth) lastWatchPage = -1;
+    if (wasSharing && !shareHealth) {
+      pendingWatch = {health_shared: false};
+      postWatch();
+    }
     fast = usesMetrics(prefs, prefs.Home);
     wantedSlots = selectedOma(prefs);
     status = enabled ? 'Checking Omalauncher' : 'Off';
     if (enabled) poll();
+    else lastLoc = null;
   }
   function view(value) {
     var next = value === 1;
@@ -156,6 +180,16 @@ function create(get, send, timer, cancel, now, post) {
     if (fast) poll();
     else if (!busy) schedule(60000);
   }
+  function postWatch() {
+    if (posting || !pendingWatch || typeof post !== 'function') return;
+    var payload = pendingWatch;
+    pendingWatch = null;
+    posting = true;
+    post(WATCH_URL, payload, 2500, function() {
+      posting = false;
+      postWatch();
+    });
+  }
   function reportWatch(payload) {
     if (!enabled || typeof post !== 'function' || !payload) return;
     var t = now();
@@ -163,17 +197,35 @@ function create(get, send, timer, cancel, now, post) {
     if (page === lastWatchPage && t - lastWatchPost < 10) return;
     lastWatchPost = t;
     lastWatchPage = page;
-    post(WATCH_URL, payload, 2500);
+    var report = {battery: payload.battery, connected: true, health_shared: shareHealth};
+    if (typeof payload.charging === 'boolean') report.charging = payload.charging;
+    if (typeof payload.page === 'number') report.page = payload.page;
+    if (shareHealth) {
+      // Earlier helpers persisted top-level health fields.
+      report.health = {};
+      if (typeof payload.steps === 'number') report.health.steps = payload.steps;
+      if (typeof payload.bpm === 'number') report.health.bpm = payload.bpm;
+    }
+    pendingWatch = report;
+    postWatch();
   }
   function location() {
-    if (!enabled || !lastLoc || now() - lastLocAt > 600) return null;
+    if (!enabled || !lastLoc || now() - lastLocAt >= LOCATION_TTL) return null;
     return lastLoc;
+  }
+  function findLocation(callback) {
+    var cached = location();
+    if (cached || !enabled) return callback(cached);
+    waitingForLocation = callback;
+    retriedLocation = false;
+    if (!busy) poll();
   }
   return {
     reset: reset,
     view: view,
     reportWatch: reportWatch,
     location: location,
+    findLocation: findLocation,
     state: function() { return status; }
   };
 }

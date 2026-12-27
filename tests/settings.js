@@ -1,4 +1,4 @@
-// Optional DOM regression test. Use jsdom 26 with Node 18+.
+// Settings DOM regression test.
 const {JSDOM} = require('jsdom');
 const fs = require('fs'), assert = require('assert');
 let ready, saved;
@@ -14,6 +14,7 @@ const defaults = {
   Local: 1,
   RidgeStyle: 0,
   AutoTheme: 0,
+  ShareHealth: 0,
   Order: 12345,
   Comp1: 0, Comp2: 1, Comp3: 2
 };
@@ -78,6 +79,19 @@ setImmediate(async () => {
     assert.deepEqual([saved.Comp1,saved.Comp2,saved.Comp3],[3,4,20]);
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(doc.querySelector('#Comp3').value,'20');
+    const sharing = doc.querySelector('#ShareHealth');
+    assert.equal(sharing.disabled,true);
+    doc.querySelector('#AutoTheme').click();
+    assert.equal(sharing.disabled,false);
+    assert.equal(sharing.checked,false);
+    sharing.click();
+    doc.querySelector('#save').click();
+    assert.equal(saved.ShareHealth,1);
+    await new Promise(resolve=>setImmediate(resolve));
+    doc.querySelector('#AutoTheme').click();
+    doc.querySelector('#save').click();
+    assert.equal(saved.ShareHealth,0);
+    await new Promise(resolve=>setImmediate(resolve));
     console.log('Complications enabled, selected independently and saved.');
     console.log(
         'Settings loaded, reordered, hid the home page, saved and kept one workspace enabled.');

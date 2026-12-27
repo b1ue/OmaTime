@@ -11,7 +11,8 @@ enum {
   PREF_HEALTH_KEY,
   HORIZON_V3_KEY,
   RIDGE_STYLE_KEY,
-  COMPLICATIONS_KEY
+  COMPLICATIONS_KEY,
+  SHARE_HEALTH_KEY
 };
 static Window *window;
 static Layer *display;
@@ -19,6 +20,7 @@ static AppTimer *home_timer, *lock_timer, *animation, *ridge_timer;
 static Face face = {.prefs = DEFAULT_PREFS, .rain = -1, .synced = -1,
                     .complications = DEFAULT_COMPLICATIONS, .comp_health = EMPTY_COMP_HEALTH};
 static time_t requested;
+static bool share_health;
 
 static void animate(void *unused) {
   animation = NULL;
@@ -69,18 +71,20 @@ static void phone_request(bool weather, bool view) {
       dict_write_uint8(out, MESSAGE_KEY_WatchPower, (uint8_t)face.battery);
       dict_write_uint8(out, MESSAGE_KEY_WatchCharging, (uint8_t)face.charging);
       dict_write_uint8(out, MESSAGE_KEY_WatchPage, (uint8_t)face.page);
-      time_t now = time(NULL);
-      time_t today = time_start_of_today();
-      if (today <= now &&
-          (health_service_metric_accessible(HealthMetricStepCount, today, now) &
-           HealthServiceAccessibilityMaskAvailable)) {
-        HealthValue st = health_service_sum_today(HealthMetricStepCount);
-        if (st >= 0) dict_write_int32(out, MESSAGE_KEY_WatchSteps, (int32_t)st);
-      }
-      if (health_service_metric_accessible(HealthMetricHeartRateBPM, now, now) &
-          HealthServiceAccessibilityMaskAvailable) {
-        HealthValue hr = health_service_peek_current_value(HealthMetricHeartRateBPM);
-        if (hr > 0 && hr <= 255) dict_write_uint8(out, MESSAGE_KEY_WatchBpm, (uint8_t)hr);
+      if (share_health) {
+        time_t now = time(NULL);
+        time_t today = time_start_of_today();
+        if (today <= now &&
+            (health_service_metric_accessible(HealthMetricStepCount, today, now) &
+             HealthServiceAccessibilityMaskAvailable)) {
+          HealthValue steps = health_service_sum_today(HealthMetricStepCount);
+          if (steps >= 0) dict_write_int32(out, MESSAGE_KEY_WatchSteps, (int32_t)steps);
+        }
+        if (health_service_metric_accessible(HealthMetricHeartRateBPM, now, now) &
+            HealthServiceAccessibilityMaskAvailable) {
+          HealthValue bpm = health_service_peek_current_value(HealthMetricHeartRateBPM);
+          if (bpm > 0 && bpm <= 255) dict_write_uint8(out, MESSAGE_KEY_WatchBpm, (uint8_t)bpm);
+        }
       }
     }
     if (app_message_outbox_send() == APP_MSG_OK && weather) requested = time(NULL);
@@ -237,6 +241,14 @@ static void inbox(DictionaryIterator *it, void *ctx) {
   }
   if (!settings_valid(&s))
     return;
+  int health_choice = GET(ShareHealth, -1);
+  if (!s.follow || health_choice == 0 || health_choice == 1) {
+    bool next = s.follow && health_choice == 1;
+    if (next != share_health) {
+      share_health = next;
+      persist_write_bool(SHARE_HEALTH_KEY, share_health);
+    }
+  }
   int style = GET(RidgeStyle, face.ridge_style);
   if ((style == RIDGE_LAYERED || style == RIDGE_CLASSIC) && style != face.ridge_style) {
     face.ridge_style = style;
@@ -256,7 +268,8 @@ static void inbox(DictionaryIterator *it, void *ctx) {
     complication_health_forget(&face.comp_health);
     memset(face.native, 0, sizeof face.native);
   }
-  if (memcmp(&s, &face.prefs, sizeof s)) {
+  bool prefs_changed = memcmp(&s, &face.prefs, sizeof s) != 0;
+  if (prefs_changed) {
     bool changed = s.shake != face.prefs.shake || (s.order < 10) != (face.prefs.order < 10);
     face.prefs = s;
     uint8_t enabled[PAGES];
@@ -363,8 +376,8 @@ static void inbox(DictionaryIterator *it, void *ctx) {
       memset(&face.oma[oma], 0, sizeof face.oma[oma]);
     }
   }
-  // Also report the current page when row choices change without a home change.
-  if (slots_ok && slots_changed) phone_request(false,true);
+  if (!prefs_changed && ((slots_ok && slots_changed) || health_choice == 0 || health_choice == 1))
+    phone_request(false,true);
   bool new_scene = false;
   if (s.live) {
     face.status = GET(Status, face.status);
@@ -432,6 +445,8 @@ static void init(void) {
     if (settings_import_legacy(&s, previous, bytes))
       face.prefs = s;
   }
+  share_health = face.prefs.follow && persist_exists(SHARE_HEALTH_KEY) &&
+                 persist_read_bool(SHARE_HEALTH_KEY);
   uint8_t slots[COMP_SLOTS];
   if (persist_read_data(COMPLICATIONS_KEY, slots, sizeof slots) == sizeof slots &&
       complications_valid(slots))

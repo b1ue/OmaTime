@@ -15,11 +15,11 @@ widget "omatime" {
   minSize: 3x2
 
   source now = clock every 15s
-  source bridge = http("http://127.0.0.1:17421/omatime/v1/status") every 10s json status
+  source bridge = http(metricsUntil > now ? "http://127.0.0.1:17421/omatime/v1/metrics" : "http://127.0.0.1:17421/omatime/v1/status") every 10s json status
   source watchFile = file("~/.cache/omatime/watch.json") json
   source noteFile = file("~/.cache/omatime/note.txt")
   source helperPath = cmd("""
-for p in "$HOME/OmaTime/bridge/omatime.py" "$HOME/.local/share/omatime/omatime.py" "$HOME/Downloads/omatime.py" "$HOME/OmaTime/omatime.py"; do
+for p in "$HOME/.local/share/omatime/omatime.py" "$HOME/Downloads/omatime.py" "$HOME/OmaTime/bridge/omatime.py" "$HOME/OmaTime/omatime.py"; do
   [ -f "$p" ] && printf '%s' "$p" && exit 0
 done
 """) every 1m
@@ -34,6 +34,7 @@ done
   state customInput = ""
   state actionMsg = ""
   state userStopped = false persist
+  state metricsUntil = 0
 
   let bridgeCtlPy = """
 import json, os, signal, subprocess, sys, time, urllib.error, urllib.request
@@ -47,9 +48,9 @@ log_file = Path("/tmp/omatime-bridge.log")
 port = 17421
 url = f"http://127.0.0.1:{port}/omatime/v1/status"
 candidates = [
-    home / "OmaTime/bridge/omatime.py",
     home / ".local/share/omatime/omatime.py",
     home / "Downloads/omatime.py",
+    home / "OmaTime/bridge/omatime.py",
     home / "OmaTime/omatime.py",
 ]
 
@@ -186,10 +187,18 @@ os.replace(tmp, p)
   let hasHelper = trim(helperPath ?? "") != ""
   let helperUp = bridge != null && bridge.ok && bridge.out != null
   let data = helperUp ? bridge.out : null
-  let watch = (data != null && data.watch != null) ? data.watch : watchFile
-  let hasWatch = watch != null && watch.battery != null
-  let pollAge = data != null ? data.last_poll_age_s : null
-  let watchLinked = helperUp && pollAge != null && pollAge < 180
+  let liveWatch = data != null ? data.watch : null
+  let watch = liveWatch ?? watchFile
+  let lastSeen = watch != null ? watch.updated_at : null
+  let lastSeenAge = lastSeen != null ? fmtAgo(min(lastSeen, now), now) : ""
+  let lastSeenText = lastSeenAge == "now" ? "Last seen just now" : "Last seen ${lastSeenAge} ago"
+  let hasWatch = watch != null && watch.battery != null && (watch.battery_until ?? 0) > now
+  let watchLinked = liveWatch != null && liveWatch.connected && hasWatch
+  let watchCharging = hasWatch && watch.charging && (watch.charging_until ?? 0) > now
+  let watchSteps = liveWatch != null && (liveWatch.steps_until ?? 0) > now ? liveWatch.steps : null
+  let watchPulse = liveWatch != null && (liveWatch.bpm_until ?? 0) > now ? liveWatch.bpm : null
+  let watchPage = watch != null && (watch.page_until ?? 0) > now ? watch.page_name : null
+  let watchBadge = watchLinked ? "LINKED" : (lastSeen != null ? "LAST SEEN" : (helperUp ? "BRIDGE ON" : "OFFLINE"))
   let themeName = data != null && data.theme != "" ? data.theme : "—"
   let swatches = (data != null && data.palette_hex != null) ? data.palette_hex : []
   let slots = (data != null && data.slots != null) ? data.slots : []
@@ -279,7 +288,7 @@ os.replace(tmp, p)
           fill: width
           Text { text: "OMATIME"; font: mono; bold: true; color: accent }
           Text {
-            text: watchLinked ? "LINKED" : (helperUp ? "BRIDGE ON" : "OFFLINE")
+            text: watchBadge
             style: small
             font: mono
             color: watchLinked ? green : (helperUp ? yellow : red)
@@ -294,17 +303,17 @@ os.replace(tmp, p)
               align: center
               fill: width
               Text {
-                text: watch.charging ? "PT2 ${watch.battery}% CHG" : "PT2 ${watch.battery}%"
+                text: watchCharging ? "PT2 ${watch.battery}% CHG" : "PT2 ${watch.battery}%"
                 font: mono
                 bold: true
-                color: watch.charging ? yellow : (watch.battery <= 20 ? red : green)
+                color: watchCharging ? yellow : (watch.battery <= 20 ? red : green)
               }
               Spacer { weight: 1 }
-              if watch.steps != null {
-                Text { text: "${fmtNum(watch.steps)}"; style: small; font: mono; color: foreground }
+              if watchSteps != null {
+                Text { text: "${fmtNum(watchSteps)}"; style: small; font: mono; color: foreground }
               }
-              if watch.bpm != null {
-                Text { text: "${watch.bpm} bpm"; style: small; font: mono; color: magenta }
+              if watchPulse != null {
+                Text { text: "${watchPulse} bpm"; style: small; font: mono; color: magenta }
               }
             }
             Progress {
@@ -312,7 +321,7 @@ os.replace(tmp, p)
               max: 100
               height: 5
               fill: width
-              color: watch.charging ? yellow : (watch.battery <= 20 ? red : green)
+              color: watchCharging ? yellow : (watch.battery <= 20 ? red : green)
             }
           }
         } else {
@@ -369,8 +378,8 @@ os.replace(tmp, p)
           } else {
             Text { text: "Tap for controls"; style: small; color: muted; weight: 1; maxLines: 1 }
           }
-          if hasWatch && watch.page_name != null {
-            Text { text: watch.page_name; style: small; font: mono; color: accent }
+          if watchPage != null {
+            Text { text: watchPage; style: small; font: mono; color: accent }
           }
         }
       }
@@ -385,7 +394,7 @@ os.replace(tmp, p)
         fill: width
         Text { text: "OMATIME"; font: mono; bold: true; color: accent }
         Text {
-          text: watchLinked ? "LINKED" : (helperUp ? "BRIDGE ON" : "OFFLINE")
+          text: watchBadge
           style: small
           font: mono
           color: watchLinked ? green : (helperUp ? yellow : red)
@@ -417,17 +426,17 @@ os.replace(tmp, p)
             align: center
             fill: width
             Text {
-              text: watch.charging ? "PT2 ${watch.battery}% CHG" : "PT2 ${watch.battery}%"
+              text: watchCharging ? "PT2 ${watch.battery}% CHG" : "PT2 ${watch.battery}%"
               font: mono
               bold: true
-              color: watch.charging ? yellow : (watch.battery <= 20 ? red : green)
+              color: watchCharging ? yellow : (watch.battery <= 20 ? red : green)
             }
             Spacer { weight: 1 }
-            if watch.steps != null {
-              Text { text: narrowTile ? fmtNum(watch.steps) : "${fmtNum(watch.steps)} steps"; style: small; font: mono; color: foreground }
+            if watchSteps != null {
+              Text { text: narrowTile ? fmtNum(watchSteps) : "${fmtNum(watchSteps)} steps"; style: small; font: mono; color: foreground }
             }
-            if !narrowTile && watch.bpm != null {
-              Text { text: "${watch.bpm} bpm"; style: small; font: mono; color: magenta }
+            if !narrowTile && watchPulse != null {
+              Text { text: "${watchPulse} bpm"; style: small; font: mono; color: magenta }
             }
           }
           Progress {
@@ -435,7 +444,7 @@ os.replace(tmp, p)
             max: 100
             height: 5
             fill: width
-            color: watch.charging ? yellow : (watch.battery <= 20 ? red : green)
+            color: watchCharging ? yellow : (watch.battery <= 20 ? red : green)
           }
         }
       } else {
@@ -443,7 +452,7 @@ os.replace(tmp, p)
           gap: 4
           fill: width
           Text {
-            text: watchLinked ? "Watch linked · install OmaTime 0.4.0 for telemetry" : (helperUp ? "Waiting for Pebble · tap to open Pebble app" : (hasHelper ? "Tap to start OmaTime bridge" : "Tap for OmaTime helper setup"))
+            text: lastSeen != null ? lastSeenText : (helperUp ? "Waiting for watch telemetry" : (hasHelper ? "Tap to start OmaTime bridge" : "Tap for OmaTime helper setup"))
             style: small
             color: muted
             maxLines: 2
@@ -476,8 +485,8 @@ os.replace(tmp, p)
         } else {
           Text { text: "Tap for controls & Scout note"; style: small; color: muted; weight: 1; maxLines: 1 }
         }
-        if hasWatch && watch.page_name != null {
-          Text { text: watch.page_name; style: small; font: mono; color: accent }
+        if watchPage != null {
+          Text { text: watchPage; style: small; font: mono; color: accent }
         }
       }
     }
@@ -512,7 +521,7 @@ os.replace(tmp, p)
             Text { text: "PEBBLE TIME 2"; style: label; font: mono; color: accent }
             Spacer { weight: 1 }
             Text {
-              text: watchLinked ? "LINKED · ${round(pollAge)}s ago" : (helperUp ? "HELPER READY" : "HELPER STOPPED")
+              text: watchLinked ? "LINKED" : (helperUp ? "HELPER READY" : "HELPER STOPPED")
               style: small
               font: mono
               color: watchLinked ? green : (helperUp ? yellow : red)
@@ -527,29 +536,29 @@ os.replace(tmp, p)
                 weight: 1
                 Text { text: "BATTERY"; style: small; color: muted }
                 Text {
-                  text: watch.charging ? "${watch.battery}% ⚡" : "${watch.battery}%"
+                  text: watchCharging ? "${watch.battery}% ⚡" : "${watch.battery}%"
                   style: title
                   font: mono
-                  color: watch.charging ? yellow : (watch.battery <= 20 ? red : green)
+                  color: watchCharging ? yellow : (watch.battery <= 20 ? red : green)
                 }
               }
               Column {
                 weight: 1
                 Text { text: "STEPS"; style: small; color: muted }
-                Text { text: watch.steps != null ? fmtNum(watch.steps) : "—"; style: title; font: mono }
+                Text { text: watchSteps != null ? fmtNum(watchSteps) : "—"; style: title; font: mono }
               }
               Column {
                 weight: 1
                 Text { text: "PULSE"; style: small; color: muted }
-                Text { text: watch.bpm != null ? "${watch.bpm}" : "—"; style: title; font: mono; color: magenta }
+                Text { text: watchPulse != null ? "${watchPulse}" : "—"; style: title; font: mono; color: magenta }
               }
             }
+          }
+          if lastSeen != null {
             Row {
               fill: width
-              Text { text: "Workspace: ${watch.page_name ?? "—"}"; style: small; color: muted; weight: 1 }
-              if watch.updated_at != null {
-                Text { text: "Updated ${fmtAgo(watch.updated_at, now)}"; style: small; color: muted }
-              }
+              Text { text: watchPage ?? "Pebble"; style: small; color: muted; weight: 1 }
+              Text { text: lastSeenText; style: small; color: muted }
             }
           } else {
             Text { text: "No watch heartbeat yet. Open OmaTime with Follow Omalauncher enabled."; style: small; color: muted }
@@ -741,6 +750,12 @@ os.replace(tmp, p)
         }
         Flow {
           gap: 8
+          if helperUp {
+            Button {
+              text: metricsUntil > now ? "Sampling metrics…" : "Refresh metrics"
+              onTap: { if metricsUntil <= now { metricsUntil = now + 30 } }
+            }
+          }
           if hasHelper {
             Button {
               text: helperUp ? "Restart Bridge" : "Start Bridge"
@@ -767,7 +782,7 @@ os.replace(tmp, p)
           }
           Button {
             text: "Download OmaTime (.pbw)"
-            onTap: url("https://github.com/b1ue/OmaTime/raw/main/OmaTime-0.4.0.pbw")
+            onTap: url("https://github.com/b1ue/OmaTime/releases/latest")
           }
           if helperUp {
             Button {

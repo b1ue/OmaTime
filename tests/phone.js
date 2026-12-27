@@ -19,7 +19,7 @@ const weather = {
   daily: {sunrise: [10, 111], sunset: [95]}
 };
 const handlers = {}, out = [], storage = {};
-let requests = [], mode = 0, hits = 0, pending;
+let requests = [], mode = 0, hits = 0, pending, pendingHelper;
 class TestXHR {
   open(method, url) {
     this.url = url;
@@ -32,7 +32,12 @@ class TestXHR {
             this.url === topo ? {elevation: values} :
             (this.url === data.skyUrl(35, -82) || this.url === data.skyExtraUrl(35, -82)) ?
                                 {elevation: Array.from({length: 99}, (_, i) => 100 + i)} :
-                                {version: 1, theme: 'Säule', cpu: 22, battery: 75});
+                                {version: 1, theme: 'Säule', cpu: 22, battery: 75,
+                                 location: {lat: 35, lon: -82, age_s: 10}});
+    if (this.url.includes('127.0.0.1') && mode === 6) {
+      pendingHelper = () => this.onload();
+      return;
+    }
     if (mode === 3) {
       pending = () => this.onload();
       return;
@@ -54,7 +59,7 @@ vm.runInNewContext(fs.readFileSync(__dirname + '/../src/pkjs/index.js', 'utf8'),
     geolocation: {
       getCurrentPosition: (ok, fail) => {
         hits++;
-        if (mode === 4)
+        if (mode === 4 || mode === 6)
           fail();
         else
           ok({coords: {latitude: 35, longitude: -82}});
@@ -245,3 +250,15 @@ assert.deepEqual([native.Comp1,native.Comp2,native.Comp3],[16,20,19]);
 assert.equal(out.at(-1).FavValue,'--');
 assert.equal(out.at(-1).FavIndex,4);
 console.log('Native favorite settings and graceful legacy-host fallback passed.');
+
+requests = [];
+mode = 6;
+assert.equal(configure({AutoTheme:1, Live:1}).ShareHealth,0);
+assert.deepEqual(requests,['http://127.0.0.1:17421/omatime/v1']);
+pendingHelper();
+assert.deepEqual(requests.slice(1),[wx, topo, data.skyUrl(35,-82), data.skyExtraUrl(35,-82)]);
+assert.equal(out.at(-1).Status,1);
+mode = 0;
+assert.equal(configure({AutoTheme:1, ShareHealth:1}).ShareHealth,1);
+assert.equal(configure({AutoTheme:0, ShareHealth:1}).ShareHealth,0);
+console.log('Weather waits for a bridge fix after geolocation denial; health sharing has its own opt-in.');
