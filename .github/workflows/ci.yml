@@ -46,9 +46,10 @@ jobs:
       - name: Set up the Pebble SDK
         run: |
           python3 -m venv "$RUNNER_TEMP/pebble-tool"
-          "$RUNNER_TEMP/pebble-tool/bin/pip" install pebble-tool==5.5.1
-          "$RUNNER_TEMP/pebble-tool/bin/pebble" sdk install 4.44
-          "$RUNNER_TEMP/pebble-tool/bin/pebble" sdk activate 4.44
+          export PATH="$RUNNER_TEMP/pebble-tool/bin:$PATH"
+          pip install pebble-tool==5.5.1 uv==0.14.0
+          pebble sdk install 4.44
+          pebble sdk activate 4.44
           echo "$RUNNER_TEMP/pebble-tool/bin" >> "$GITHUB_PATH"
       - name: Build the release assets
         run: |
