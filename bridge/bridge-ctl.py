@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Safe start/stop/restart/status controller for the OmaTime loopback bridge."""
+from contextlib import closing
+from http.client import HTTPConnection, HTTPException
 import json
 import os
 from pathlib import Path
@@ -7,8 +9,6 @@ import signal
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
 
 HOME = Path.home()
 BRIDGE_SCRIPT = Path(__file__).resolve().parent / "omatime.py"
@@ -16,17 +16,23 @@ CACHE_DIR = HOME / ".cache/omatime"
 PID_FILE = CACHE_DIR / "bridge.pid"
 LOG_FILE = Path("/tmp/omatime-bridge.log")
 PORT = 17421
-STATUS_URL = f"http://127.0.0.1:{PORT}/omatime/v1/status"
 MAX_LOG_BYTES = 256 * 1024
 
 
-def probe_bridge(timeout=1.0):
-    req = urllib.request.Request(STATUS_URL, headers={"Host": f"127.0.0.1:{PORT}"})
+def probe_bridge(timeout=1.0, include_status=False):
+    endpoint = "/omatime/v1/ready"
+    headers = {}
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            if resp.status == 200:
-                return json.loads(resp.read().decode("utf-8"))
-    except (OSError, ValueError, urllib.error.URLError):
+        if include_status:
+            token = (CACHE_DIR / "bridge.token").read_text(encoding="ascii").strip()
+            headers["Authorization"] = f"Bearer {token}"
+            endpoint = "/omatime/v1/status"
+        with closing(HTTPConnection("127.0.0.1", PORT, timeout=timeout)) as connection:
+            connection.request("GET", endpoint, headers=headers)
+            response = connection.getresponse()
+            if response.status == 200:
+                return json.loads(response.read(16384))
+    except (OSError, ValueError, HTTPException):
         pass
     return None
 
@@ -183,7 +189,7 @@ def start_bridge():
 
 
 def status_bridge():
-    data = probe_bridge(timeout=1.0)
+    data = probe_bridge(include_status=True) or probe_bridge()
     pids = find_bridge_pids()
     if data is not None:
         age = data.get("last_poll_age_s")

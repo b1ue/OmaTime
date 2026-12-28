@@ -23,18 +23,22 @@ button:disabled{opacity:.55}
 #list button{height:44px;width:44px;margin:0;padding:0;font-size:21px;background:#222436;color:var(--key)}
 #list button:disabled{opacity:.3}
 #Note{height:46px;width:100%;background:#222436;color:inherit;border:1px solid #444b68;border-radius:6px;font:16px monospace;padding:8px;text-transform:uppercase}
+#BridgeToken{height:42px;width:55%;background:#222436;color:inherit;border:1px solid #444b68;border-radius:6px;font:16px monospace;padding:8px}
 </style>
 <h1>OmaTime <span style="color:var(--key)">_</span></h1>
-<p>Time 2 &nbsp; / &nbsp; 0.4.1</p>
+<p>Time 2 &nbsp; / &nbsp; 0.4.2</p>
 <div id="strip"></div>
 <form id="options">
 <h2>01 / Display</h2>
 <label>Theme <select id="Theme"><option value="0">Tokyo Night</option><option value="1">Gruvbox</option><option value="2">Hackerman</option><option value="3">Retro 82</option><option value="4">Catppuccin</option><option value="5">Vantablack</option><option value="6">Säule</option><option value="7">Everforest</option><option value="8">Dot Matrix</option><option value="9">IBM ANSI</option><option value="10">Nord</option><option value="11">Kanagawa</option><option value="12">Rosé Pine Dawn</option><option value="13">Ristretto</option><option value="14">Jade Horse</option><option value="15">Miasma</option></select></label>
 <label>Follow Omalauncher <input id="AutoTheme" type="checkbox"></label>
-<p>Optional. Start omatime.py in Omalauncher Linux and allow Local Network in Pebble. The selected theme above is the fallback.</p>
+<p>Start the bridge in OmaTime Companion and allow Local Network in Pebble. The selected theme above is the fallback.</p>
+<label>Bridge pairing token <input id="BridgeToken" type="password" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="pairing-help"></label>
+<p id="pairing-help">In OmaTime Companion, tap <b>Show Pairing Token</b>. Enter the token here once and save. Leave this field blank to keep a saved token.</p>
+<div id="ForgetTokenRow" hidden><label>Forget pairing token <input id="ForgetToken" type="checkbox"></label></div>
 <p id="link"></p>
 <label>Share steps and pulse with Omalauncher <input id="ShareHealth" type="checkbox" aria-describedby="health-sharing"></label>
-<p id="health-sharing">Optional and off by default. With Follow Omalauncher enabled, this sends current readings to the local helper. Helper 3.1 keeps them in memory. Turning this off clears them when the helper is reachable.</p>
+<p id="health-sharing">Optional and off by default. With Follow Omalauncher enabled, this sends current readings to the paired helper. The helper keeps them in memory and clears them when it receives the opt-out.</p>
 <label>Show colon <input id="Colon" type="checkbox" checked></label>
 <label>Units <select id="Units"><option value="0">°F / ft / mi</option><option value="1">°C / m / km</option></select></label>
 <h2>02 / Workspaces</h2>
@@ -63,7 +67,7 @@ button:disabled{opacity:.55}
 <h2>06 / Data sources &amp; privacy</h2>
 <p>Weather by <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a>. Elevation: <a href="https://doi.org/10.5270/ESA-c5d3d65" target="_blank" rel="noopener noreferrer">Copernicus DEM GLO-90</a> via Open-Meteo. API data licensed <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>. OmaTime transforms these samples into stylized ridgelines, contours and briefings; the terrain is not intended for navigation.</p>
 <p>Live data is optional. The phone sends coordinates, rounded to three or four decimal places, directly to Open-Meteo; see its <a href="https://open-meteo.com/en/terms" target="_blank" rel="noopener noreferrer">terms and privacy notice</a>. With Follow Omalauncher enabled, the helper can supply a location if Pebble cannot get one. The developer receives no location, health records or analytics. The note and preferences are stored on the phone and watch. Turning off live data clears stored forecast and elevation samples on the watch after syncing.</p>
-<p>The optional helper serves theme, system and watch data over HTTP on the phone's loopback interface. Other apps on the same phone with loopback access may read it. The helper saves watch battery and workspace locally. Steps and pulse are shared only when you opt in.</p>
+<p>The optional helper requires a pairing token for all data reads and watch reports over the phone's loopback interface. The Pebble app saves the token locally. The helper saves watch battery and workspace locally. Steps and pulse are shared only when you opt in.</p>
 <h2>07 / Credits</h2>
 <p>Independent watch face by b1ue, inspired by <a href="https://omarchy.org/" target="_blank" rel="noopener noreferrer">Omarchy</a> and <a href="https://github.com/SimonSchubert/omalauncher" target="_blank" rel="noopener noreferrer">Simon Schubert’s Omalauncher</a>. Health visualization inspiration: Elcano’s <a href="https://forum.rebble.io/t/watchface-tukey-eda-by-elcano/1209" target="_blank" rel="noopener noreferrer">Tukey EDA</a>. OmaTime is not affiliated with these projects.</p>
 <button id="save" disabled>Save settings</button>
@@ -111,11 +115,20 @@ button:disabled{opacity:.55}
   function request(msg){
     $('save').disabled=true;
     Pebble.sendMessage('pkjs',msg).then(function(reply){
+      if(reply && reply.error){
+        $('state').textContent=reply.error;
+        $('save').disabled=false;
+        return;
+      }
       if(!reply || !reply.settings){error();return;}
       var order=String(reply.settings.Order||12345);
       rows=order.split('').map(function(d){return {id:+d-1,on:true};});
       titles.forEach(function(t,i){if(order.indexOf(String(i+1))<0)rows.push({id:i,on:false});});
       $('Note').value=reply.settings.Note||'';
+      $('BridgeToken').value='';
+      $('BridgeToken').placeholder=reply.bridgeTokenSaved?'Token saved':'Enter pairing token';
+      $('ForgetTokenRow').hidden=!reply.bridgeTokenSaved;
+      $('ForgetToken').checked=false;
       $('link').textContent=reply.helper||'Save to check the helper.';
       arrange(+reply.settings.Home);
       fields.forEach(function(k){
@@ -132,7 +145,10 @@ button:disabled{opacity:.55}
     if(!s.AutoTheme)s.ShareHealth=0;
     s.Order=Number(enabled().map(function(r){return r.id+1;}).join(''));
     s.Note=$('Note').value;
-    request({type:'save',settings:s});
+    var msg={type:'save',settings:s}, token=$('BridgeToken').value.trim();
+    if($('ForgetToken').checked)msg.bridgeToken='';
+    else if(token)msg.bridgeToken=token;
+    request(msg);
   };
   setInterval(function(){
     if(window.Pebble&&$('AutoTheme').checked&&!$('save').disabled)

@@ -28,6 +28,7 @@ jobs:
       - name: Omalauncher bridge
         run: |
           cmp bridge/omatime.py omatime.py
+          python3 tools/embed_helper.py --check
           python3 tests/bridge_test.py
       - name: Watch renderer and Health adapter
         run: |

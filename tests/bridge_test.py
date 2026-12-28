@@ -4,6 +4,7 @@ import json
 import tempfile
 import time
 import unittest
+from http.client import HTTPConnection
 from pathlib import Path
 from unittest.mock import patch
 import urllib.request
@@ -79,10 +80,12 @@ class TestCpu(unittest.TestCase):
         sampler.cache={"battery":(80,now),"ram":(35,now),"disk":(54,now)}
         with om.ThreadingHTTPServer(("127.0.0.1",0),om.Feed) as server:
             server.sampler=sampler
+            server.authorization = b"Bearer " + b"T" * 32
+            headers = {"Host": "127.0.0.1:17421", "Authorization": server.authorization.decode()}
             thread=threading.Thread(target=server.serve_forever,daemon=True)
             thread.start()
             try:
-                req=urllib.request.Request("http://127.0.0.1:%d/omatime/v1"%server.server_port,headers={"Host":"127.0.0.1:17421"})
+                req=urllib.request.Request("http://127.0.0.1:%d/omatime/v1"%server.server_port,headers=headers)
                 start=time.monotonic()
                 with urllib.request.urlopen(req,timeout=1) as r: data=json.load(r)
                 self.assertLess(time.monotonic()-start,0.5)
@@ -105,7 +108,7 @@ class TestCpu(unittest.TestCase):
                             "http://127.0.0.1:%d/omatime/v1/watch" % server.server_port,
                             data=body,
                             method="POST",
-                            headers={"Host": "127.0.0.1:17421", "Content-Type": "application/json"},
+                            headers={**headers, "Content-Type": "application/json"},
                         )
                         with urllib.request.urlopen(preq, timeout=1) as r:
                             self.assertEqual(json.load(r), {"ok": True})
@@ -116,12 +119,62 @@ class TestCpu(unittest.TestCase):
                         self.assertNotIn("bpm", saved)
                         sreq = urllib.request.Request(
                             "http://127.0.0.1:%d/omatime/v1/status" % server.server_port,
-                            headers={"Host": "127.0.0.1:17421"},
+                            headers=headers,
                         )
                         with urllib.request.urlopen(sreq, timeout=1) as r:
                             sdata = json.load(r)
                         self.assertEqual(sdata["watch"]["steps"], 4321)
                         self.assertEqual(sdata["watch"]["bpm"], 72)
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)
+
+    def test_pairing_token_is_private_and_survives_restart(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "cache" / "bridge.token"
+            with patch.object(om, "PAIRING_FILE", path):
+                token = om.pairing_token()
+                self.assertRegex(token, r"^[A-Za-z0-9_-]{32}$")
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(om.pairing_token(), token)
+
+    def test_protected_routes_require_pairing_before_accessing_data(self):
+        sampler = om.Sampler("stat", notify_low_battery=False)
+        previous_request = sampler.last_request
+        with om.ThreadingHTTPServer(("127.0.0.1", 0), om.Feed) as server:
+            server.sampler = sampler
+            server.authorization = b"Bearer " + b"T" * 32
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                cases = [
+                    ("GET", "/omatime/v1", None),
+                    ("GET", "/omatime/v1/status", None),
+                    ("GET", "/omatime/v1/metrics", None),
+                    ("POST", "/omatime/v1/watch", '{"battery":99}'),
+                ]
+                for token in (None, "Bearer " + "Z" * 32):
+                    for method, path, body in cases:
+                        headers = {"Host": f"127.0.0.1:{om.PORT}"}
+                        if token is not None:
+                            headers["Authorization"] = token
+                        connection = HTTPConnection("127.0.0.1", server.server_port, timeout=1)
+                        try:
+                            connection.request(method, path, body=body, headers=headers)
+                            response = connection.getresponse()
+                            self.assertEqual(response.status, 401)
+                            self.assertEqual(json.load(response), {"error": "Pairing token required"})
+                        finally:
+                            connection.close()
+                ready = urllib.request.Request(
+                    f"http://127.0.0.1:{server.server_port}/omatime/v1/ready",
+                    headers={"Host": f"127.0.0.1:{om.PORT}"},
+                )
+                with urllib.request.urlopen(ready, timeout=1) as response:
+                    self.assertEqual(set(json.load(response)), {"version", "helper_version", "widget_managed"})
+                self.assertEqual(sampler.last_request, previous_request)
+                self.assertIsNone(sampler.watch_state)
+                self.assertIsNone(sampler.last_watch_poll)
             finally:
                 server.shutdown()
                 thread.join(timeout=2)

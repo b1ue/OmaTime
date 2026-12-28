@@ -138,7 +138,9 @@ function create(get, send, timer, cancel, now, post) {
         schedule(fast ? (msg.Cpu < 0 && reply.helper_version && reply.cpu_status === 'warming' ? 4000 : 10000) : 60000);
       } else {
         failures++;
-        status = 'Helper unavailable • retrying; last valid readings expire automatically';
+        status = reply && reply.pairingRejected
+            ? 'Pairing token rejected. Check Show Pairing Token in the companion.'
+            : 'Helper unavailable • retrying; last valid readings expire automatically';
         // Do not wipe all metrics because one request failed. Repaint the active
         // page on failures so sample ages, not the poll outcome, govern expiry.
         if (fast) send({BridgePulse: 1});
@@ -155,11 +157,11 @@ function create(get, send, timer, cancel, now, post) {
       if (onLocation) onLocation(fixForWeather);
     }, 3500);
   }
-  function reset(prefs) {
+  function reset(prefs, paired) {
     generation++; clear(); busy = false; failures = 0; ready = false;
     waitingForLocation = null;
     var wasSharing = shareHealth;
-    enabled = !!prefs.AutoTheme;
+    enabled = !!prefs.AutoTheme && paired !== false;
     shareHealth = enabled && !!prefs.ShareHealth;
     if (!enabled) pendingWatch = null;
     if (wasSharing !== shareHealth) lastWatchPage = -1;
@@ -169,7 +171,7 @@ function create(get, send, timer, cancel, now, post) {
     }
     fast = usesMetrics(prefs, prefs.Home);
     wantedSlots = selectedOma(prefs);
-    status = enabled ? 'Checking Omalauncher' : 'Off';
+    status = enabled ? 'Checking Omalauncher' : prefs.AutoTheme ? 'Enter the pairing token to connect' : 'Off';
     if (enabled) poll();
     else lastLoc = null;
   }
