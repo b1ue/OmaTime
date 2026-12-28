@@ -1,10 +1,14 @@
-# OmaTime • 0.4.1
+# OmaTime • 0.4.2
 
 An independent Omarchy-inspired Pebble Time 2 watch face by b1ue. Targets Emery's rectangular 200 × 228, 64-color display. Includes C watch code, PebbleKit JS, a bundled settings page, and optional Omalauncher integration with a Python helper and companion widget. No separate companion app, account or API key is needed for personal use.
 
 ![Seven workspaces with example data](previews/theme-0.png)
 
 [Latest GitHub release and downloads](https://github.com/b1ue/OmaTime/releases/latest) · [Omalauncher setup](omalauncher/README.md) · [Pebble Store assets](store-assets/) · [0.4.0 release](https://github.com/b1ue/OmaTime/releases/tag/v0.4.0) · [Earlier archives](https://github.com/b1ue/OmaTime/tree/44a57ef0a4d58c1ae579a92c09450f4b95334ff0)
+
+## 0.4.2
+
+The Omalauncher bridge requires a pairing token for its data endpoints and watch reports. The companion includes the helper and starts it from **Start Bridge**. Install OmaTime 0.4.2 and helper 3.2 together, then enter the pairing token once in the Pebble app.
 
 ## 0.4.1
 
@@ -122,17 +126,17 @@ The header uses numbered boxes for one to three enabled pages. Four to seven pag
 
 ## Optional Omalauncher sync
 
-The watch face works independently of the helper. Download the versioned bundle from the [latest GitHub release](https://github.com/b1ue/OmaTime/releases/latest) for the matching `.pbw`, helper and widget. Follow the [companion setup guide](omalauncher/README.md) to install all three. To run only the helper, place the release's `omatime.py` in the Omalauncher Linux Downloads folder and run it on the same Android phone as the Pebble app.
+The watch face works independently of the helper. Download the versioned bundle for the matching `.pbw` and companion widget. The widget embeds the helper. The bundle also includes `omatime.py` for terminal-only use. [GitHub releases](https://github.com/b1ue/OmaTime/releases/latest) · [Companion setup](omalauncher/README.md)
 
 ~~~sh
 python3 ~/Downloads/omatime.py
 ~~~
 
-Python 3 is required. The script uses only the standard library. Check the theme name printed on launch and leave the session running. Enable **Follow Omalauncher** in OmaTime settings, allow **Local Network**, and save. The phone checks roughly once per minute on ordinary pages, and every 10 seconds on System or Complications with helper metrics. The settings page reports the helper status. Select a manual fallback palette as well.
+Python 3 is required. The script uses only the standard library. Leave the session running. In a second terminal, read `~/.cache/omatime/bridge.token` and enter that token in OmaTime settings. Enable **Follow Omalauncher**, allow **Local Network**, and save. The phone checks roughly once per minute on ordinary pages, and every 10 seconds on System or Complications with helper metrics.
 
-The helper serves theme, system, complication and watch readings over plain HTTP on `127.0.0.1:17421`. Other apps on the same phone with loopback access can read the endpoint. The helper can supply a recent Omalauncher fix for weather and terrain when both **Follow Omalauncher** and **Weather and terrain** are enabled. If you see NO SYNC, check that the helper is running on the same phone and that Local Network is allowed.
+The helper serves theme, system, complication and watch readings on `127.0.0.1:17421`. Data reads and writes require the pairing token. A public readiness endpoint returns only the helper version and whether the companion started it. When both **Follow Omalauncher** and **Weather and terrain** are enabled, the paired helper can supply a recent Omalauncher location. If you see NO SYNC, check that the bridge is running, the token is saved, and Local Network is allowed.
 
-Watch battery, charging state and the active workspace are cached in `~/.cache/omatime/watch.json`. **Share steps and pulse with Omalauncher** is off by default. Helper 3.1 serves those readings from memory and removes health fields from the old cache on startup. Turn sharing off to clear readings when the helper is reachable. Readings also expire on their own. The companion shows when it last received telemetry.
+Watch battery, charging state and the active workspace are cached in `~/.cache/omatime/watch.json`. **Share steps and pulse with Omalauncher** is off by default. The helper serves those readings from memory and clears them when they expire or when it receives the opt-out. The companion shows when it last received telemetry.
 
 ## Palettes
 
@@ -161,6 +165,8 @@ pebble emu-app-config --emulator emery --uuid 4397f226-e7dc-44d9-ae38-db0c19e9ea
 ~~~
 
 The SDK writes a `.pbw` under `build/`. The packaging script checks the version and UUID and collects the files for a GitHub release under `build/release/`. GitHub Actions runs the host tests and builds the Emery release files for each pull request. The stock ARM linker emits its LOAD segment RWX warning, as it does on the SDK starter project.
+
+After changing `bridge/omatime.py`, copy it to the standalone `omatime.py` and run `python3 tools/embed_helper.py` to update the companion's readable copy.
 
 ~~~sh
 node tests/phone.js

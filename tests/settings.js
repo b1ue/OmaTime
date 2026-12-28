@@ -1,7 +1,7 @@
 // Settings DOM regression test.
 const {JSDOM} = require('jsdom');
 const fs = require('fs'), assert = require('assert');
-let ready, saved;
+let ready, saved, sentToken, tokenSaved = false;
 const defaults = {
   Theme: 0,
   Home: 0,
@@ -26,8 +26,12 @@ const dom = new JSDOM(fs.readFileSync(__dirname + '/../config.html', 'utf8'), {
         if (ev === 'ready') ready = fn;
       },
       sendMessage: async (t, m) => {
-        if (m.type === 'save') saved = m.settings;
-        return {settings: m.settings || defaults, helper: 'Off'};
+        if (m.type === 'save') {
+          saved = m.settings;
+          sentToken = m.bridgeToken;
+          if (sentToken !== undefined) tokenSaved = !!sentToken;
+        }
+        return {settings: m.settings || defaults, helper: 'Off', bridgeTokenSaved: tokenSaved};
       }
     };
   }
@@ -84,14 +88,26 @@ setImmediate(async () => {
     doc.querySelector('#AutoTheme').click();
     assert.equal(sharing.disabled,false);
     assert.equal(sharing.checked,false);
+    const token = doc.querySelector('#BridgeToken');
+    token.value = 'T'.repeat(32);
     sharing.click();
     doc.querySelector('#save').click();
     assert.equal(saved.ShareHealth,1);
+    assert.equal(sentToken,'T'.repeat(32));
+    assert.equal(saved.bridgeToken,undefined);
     await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(token.value,'');
+    assert.equal(token.placeholder,'Token saved');
     doc.querySelector('#AutoTheme').click();
     doc.querySelector('#save').click();
     assert.equal(saved.ShareHealth,0);
+    assert.equal(sentToken,undefined);
     await new Promise(resolve=>setImmediate(resolve));
+    doc.querySelector('#ForgetToken').click();
+    doc.querySelector('#save').click();
+    assert.equal(sentToken,'');
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(doc.querySelector('#ForgetTokenRow').hidden,true);
     console.log('Complications enabled, selected independently and saved.');
     console.log(
         'Settings loaded, reordered, hid the home page, saved and kept one workspace enabled.');

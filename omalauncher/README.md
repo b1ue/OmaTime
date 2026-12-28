@@ -4,16 +4,17 @@ Download and extract the versioned bundle on the phone paired with your Pebble T
 
 For a development build, extract the bundle from the workflow's **OmaTime-release-files** artifact. [GitHub Actions](https://github.com/b1ue/OmaTime/actions)
 
-1. Open `OmaTime-<version>.pbw` in the Pebble app to install or update the watch face.
-2. From the extracted bundle in Omalauncher Linux, copy in the matching helper and companion widget.
+1. Open the matching OmaTime Pebble installer in the Pebble app. Bridge pairing requires watchface 0.4.2 or newer.
+2. From the extracted bundle in Omalauncher Linux, copy in the companion widget.
 
    ```sh
-   mkdir -p ~/.local/share/omatime ~/.config/omalauncher/widgets
-   cp omatime.py ~/.local/share/omatime/omatime.py
+   mkdir -p ~/.config/omalauncher/widgets
    cp omatime.owl ~/.config/omalauncher/widgets/omatime.owl
    ```
 
-3. Open the OmaTime companion in Omalauncher. Use **Start Bridge** or **Restart Bridge** from the bridge controls. If you run the helper in a terminal, stop the previous copy before starting the new one with `python3 ~/.local/share/omatime/omatime.py`.
-4. In the Pebble app, open OmaTime settings, enable **Follow Omalauncher**, allow Local Network, and save. The companion shows the watch's last report. Use **Open Pebble** to wake sync after a reboot and **Refresh metrics** for a fresh CPU and memory sample.
+3. Stop any earlier standalone helper. Open the companion, tap **Start Bridge**, then tap **Show Pairing Token**.
+4. In the Pebble app, open OmaTime settings, enable **Follow Omalauncher**, allow Local Network, enter the token, and save. The token is saved for future sessions. After reboot, tap **Start Bridge** again and open Pebble if sync needs waking.
 
-**Share steps and pulse with Omalauncher** is a separate option in OmaTime settings. Helper 3.1 holds opted-in readings in memory and clears them when they expire or when a reachable helper receives the opt-out. Battery, charging state and workspace can be shown from a local cache after the bridge stops, until those readings expire. The helper removes legacy health readings from that cache when it starts.
+The companion embeds helper 3.2. The bundled `omatime.py` can also run in a terminal. To pair a terminal-run bridge, read `~/.cache/omatime/bridge.token` while the helper is running. The companion can read the same token from Linux.
+
+**Share steps and pulse with Omalauncher** is a separate option in OmaTime settings. The helper holds opted-in readings in memory and clears them when they expire or when it receives the opt-out. Battery, charging state and workspace can be shown from a local cache until those readings expire.

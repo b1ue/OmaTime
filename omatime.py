@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""OmaTime 0.4.1: cached loopback telemetry, dynamic theme palettes, and Omalauncher bridge."""
+"""OmaTime 0.4.2: authenticated loopback telemetry and Omalauncher bridge."""
 import argparse
 from collections import deque
 from datetime import datetime
+from hmac import compare_digest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -23,6 +26,7 @@ ANDROID_CACHE = CACHE_DIR / "android.json"
 NOTE_FILE = CACHE_DIR / "note.txt"
 CUSTOM_SLOT_FILE = CACHE_DIR / "custom.json"
 WATCH_CACHE = CACHE_DIR / "watch.json"
+PAIRING_FILE = CACHE_DIR / "bridge.token"
 
 PORT = 17421
 PROC = Path("/proc")
@@ -44,7 +48,8 @@ TTLS = {
 }
 WATCH_TTLS = {"battery": 180, "charging": 180, "page": 180, "steps": 180, "bpm": 120}
 HEALTH_FIELDS = ("steps", "bpm")
-HELPER_VERSION = "3.1.0"
+HELPER_VERSION = "3.2.0"
+WIDGET_MANAGED = os.environ.get("OMATIME_WIDGET_BRIDGE") == "1"
 
 PAGE_NAMES = (
     "Ridgeline", "Shell", "Topo", "Scout", "System", "Health", "Complications"
@@ -503,6 +508,25 @@ def atomic_write_json(path, payload):
         pass
 
 
+def pairing_token():
+    try:
+        existing = PAIRING_FILE.read_text(encoding="ascii").strip()
+    except (FileNotFoundError, UnicodeError):
+        existing = ""
+    if re.fullmatch(r"[A-Za-z0-9_-]{32}", existing):
+        PAIRING_FILE.chmod(0o600)
+        return existing
+
+    token = secrets.token_urlsafe(24)
+    PAIRING_FILE.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        dir=PAIRING_FILE.parent, mode="w", encoding="ascii", delete=False
+    ) as staged:
+        staged.write(token + "\n")
+    os.replace(staged.name, PAIRING_FILE)
+    return token
+
+
 def drop_health(snapshot):
     for key in HEALTH_FIELDS:
         snapshot.pop(key, None)
@@ -939,6 +963,7 @@ class Sampler:
         result.update(
             version=1,
             helper_version=HELPER_VERSION,
+            widget_managed=WIDGET_MANAGED,
             theme=theme_name,
             palette=pal,
             palette_hex=[pebble64_to_hex(pal[i]) for i in (2, 5, 9, 4, 3, 8)] if pal else None,
@@ -960,12 +985,23 @@ class Feed(BaseHTTPRequestHandler):
     def _valid_host(self):
         return self.headers.get("Host") == f"127.0.0.1:{PORT}"
 
+    def _require_pairing(self):
+        authorization = self.headers.get_all("Authorization", [])
+        if len(authorization) == 1 and compare_digest(
+            authorization[0].encode("latin-1"), self.server.authorization
+        ):
+            return True
+        self._send_json(401, {"error": "Pairing token required"})
+        return False
+
     def _send_json(self, code, payload):
         raw = json.dumps(payload, allow_nan=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
+        if code == 401:
+            self.send_header("WWW-Authenticate", 'Bearer realm="OmaTime"')
         self.end_headers()
         try:
             self.wfile.write(raw)
@@ -976,19 +1012,28 @@ class Feed(BaseHTTPRequestHandler):
         if not self._valid_host():
             self.send_error(404)
             return
+        if self.path == "/omatime/v1/ready":
+            self._send_json(200, {
+                "version": 1, "helper_version": HELPER_VERSION, "widget_managed": WIDGET_MANAGED
+            })
+            return
+        if self.path not in ("/omatime/v1", "/omatime/v1/status", "/omatime/v1/metrics"):
+            self.send_error(404)
+            return
+        if not self._require_pairing():
+            return
         if self.path == "/omatime/v1":
             self._send_json(200, self.server.sampler.response(is_watch_poll=True))
-            return
-        if self.path in ("/omatime/v1/status", "/omatime/v1/metrics"):
+        else:
             self._send_json(200, self.server.sampler.response(
                 is_watch_poll=False, request_metrics=self.path.endswith("/metrics")
             ))
-            return
-        self.send_error(404)
 
     def do_POST(self):
         if not self._valid_host() or self.path != "/omatime/v1/watch":
             self.send_error(404)
+            return
+        if not self._require_pairing():
             return
         try:
             length = int(self.headers.get("Content-Length") or "0")
@@ -1041,6 +1086,7 @@ def main():
             sampler.stop()
         return
     with ThreadingHTTPServer(("127.0.0.1", PORT), Feed) as server:
+        server.authorization = ("Bearer " + pairing_token()).encode("ascii")
         clean_watch_cache(WATCH_CACHE)
         server.daemon_threads = True
         server.sampler = sampler
@@ -1056,6 +1102,7 @@ def main():
             flush=True,
         )
         print("Leave this session running. Ctrl+C stops sync.", flush=True)
+        print(f"Pairing token saved in {PAIRING_FILE}.", flush=True)
         sampler.start()
         try:
             server.serve_forever()

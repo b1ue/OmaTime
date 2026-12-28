@@ -43,9 +43,17 @@ function settings(input) {
                .slice(0, 32);
   return s;
 }
+function pairingToken(value) {
+  if (typeof value !== 'string') return null;
+  var token = value.trim();
+  return token === '' || /^[A-Za-z0-9_-]{32}$/.test(token) ? token : null;
+}
 var prefs = settings(null), serial = 0, busy = false, last = 0, sending = false, queue = [];
+var bridgeToken = '';
 try {
-  prefs = settings(JSON.parse(localStorage.getItem(key)));
+  var saved = JSON.parse(localStorage.getItem(key));
+  prefs = settings(saved);
+  bridgeToken = pairingToken(saved && saved.bridgeToken) || '';
 } catch (e) {
 }
 function pump() {
@@ -71,7 +79,7 @@ function send(msg) {
   queue.push({id: serial, msg: msg, tries: 0});
   pump();
 }
-function get(url, callback, limit) {
+function get(url, callback, limit, token) {
   var ended = false;
   function finish(value) {
     if (ended) return;
@@ -88,6 +96,7 @@ function get(url, callback, limit) {
       var obj;
       try {
         if (req.status === 200) obj = JSON.parse(req.responseText);
+        else if (req.status === 401 && token) obj = {pairingRejected: true};
       } catch (e) {
       }
       finish(obj || null);
@@ -96,13 +105,15 @@ function get(url, callback, limit) {
       finish(null);
     };
     req.open('GET', url, true);
+    if (token) req.setRequestHeader('Authorization', 'Bearer ' + token);
     req.timeout = limit || 20000;
     req.send();
   } catch (e) {
     finish(null);
   }
 }
-function post(url, body, limit, done) {
+function postBridge(url, body, limit, done) {
+  if (!bridgeToken) return done();
   var ended = false;
   function finish() {
     if (ended) return;
@@ -116,11 +127,16 @@ function post(url, body, limit, done) {
     req.onload = req.onerror = req.ontimeout = req.onabort = finish;
     req.open('POST', url, true);
     req.setRequestHeader('Content-Type', 'application/json');
+    req.setRequestHeader('Authorization', 'Bearer ' + bridgeToken);
     req.timeout = limit;
     req.send(JSON.stringify(body));
   } catch (e) {
     finish();
   }
+}
+function getBridge(url, callback, limit) {
+  if (!bridgeToken) return callback(null);
+  get(url, callback, limit, bridgeToken);
 }
 function now() {
   return Math.floor(Date.now() / 1000);
@@ -222,12 +238,12 @@ function update(force) {
   }
 }
 // Bridge requests stay on the phone's loopback interface.
-var helperLink = helper.create(get, send, setTimeout, clearTimeout, now, post);
+var helperLink = helper.create(getBridge, send, setTimeout, clearTimeout, now, postBridge);
 var nativeFavorites = favorites.create(Pebble, send);
 Pebble.addEventListener('ready', function() {
   send(prefs);
   nativeFavorites.start(prefs);
-  helperLink.reset(prefs);
+  helperLink.reset(prefs, !!bridgeToken);
   update(false);
 });
 function pickKey(payload, name, num) {
@@ -257,20 +273,26 @@ Pebble.addEventListener('configmessage', function(e) {
   var msg = e.data || {};
   if (msg.type === 'save' && msg.settings) {
     var next = settings(msg.settings);
+    var nextToken = msg.bridgeToken === undefined ? bridgeToken : pairingToken(msg.bridgeToken);
+    if (nextToken === null) {
+      e.respond({error: 'Enter the 32-character pairing token shown by OmaTime Companion.'});
+      return;
+    }
     try {
-      localStorage.setItem(key, JSON.stringify(next));
+      localStorage.setItem(key, JSON.stringify(Object.assign({bridgeToken: nextToken}, next)));
     } catch (err) {
       e.respond({error: 'Could not store settings'});
       return;
     }
     prefs = next;
+    bridgeToken = nextToken;
     serial++;
     queue = [];
     busy = false;
     send(prefs);
     nativeFavorites.start(prefs);
-    helperLink.reset(prefs);
+    helperLink.reset(prefs, !!bridgeToken);
     update(true);
   }
-  e.respond({settings: prefs, helper: helperLink.state()});
+  e.respond({settings: prefs, helper: helperLink.state(), bridgeTokenSaved: !!bridgeToken});
 });

@@ -19,14 +19,22 @@ const weather = {
   daily: {sunrise: [10, 111], sunset: [95]}
 };
 const handlers = {}, out = [], storage = {};
+const pairingFixture = 'T'.repeat(32), transfers = [];
 let requests = [], mode = 0, hits = 0, pending, pendingHelper;
 class TestXHR {
   open(method, url) {
+    this.method = method;
     this.url = url;
+    this.headers = {};
+  }
+  setRequestHeader(name, value) {
+    this.headers[name] = value;
   }
   send() {
+    transfers.push({url:this.url, method:this.method, authorization:this.headers.Authorization});
     requests.push(this.url);
     this.status = mode === 1 || (mode === 2 && this.url === topo) || (mode === 5 && this.url === data.skyExtraUrl(35, -82)) ? 503 : 200;
+    if (mode === 7 && this.url.includes('127.0.0.1')) this.status = 401;
     this.responseText = JSON.stringify(
         this.url === wx       ? weather :
             this.url === topo ? {elevation: values} :
@@ -150,12 +158,19 @@ for (const invalid of [-1, 16, 1.5, '8']) {
 }
 console.log('All sixteen theme options and fallback checks passed.');
 mode = 0;
-function configure(settings) {
+function saveConfig(settings, bridgeToken) {
   let reply;
-  handlers.configmessage({data: {type: 'save', settings}, respond: r => reply = r});
-  return reply.settings;
+  handlers.configmessage({data: {type: 'save', settings, bridgeToken}, respond: r => reply = r});
+  return reply;
 }
-let pref = configure({Order: 351, Home: 1, AutoTheme: 1, Note: '  Meet @ 4:00  '});
+function configure(settings, bridgeToken) {
+  return saveConfig(settings, bridgeToken).settings;
+}
+requests = [];
+assert.match(saveConfig({AutoTheme:1}).helper, /Enter the pairing token/);
+assert.equal(requests.length, 0);
+assert.match(saveConfig({AutoTheme:1}, 'short').error, /32-character/);
+let pref = configure({Order: 351, Home: 1, AutoTheme: 1, Note: '  Meet @ 4:00  '}, pairingFixture);
 assert.equal(pref.Home, 2);
 assert.equal(pref.Order, 351);
 assert.equal(pref.Note, 'MEET @ 4:00');
@@ -260,5 +275,19 @@ assert.deepEqual(requests.slice(1),[wx, topo, data.skyUrl(35,-82), data.skyExtra
 assert.equal(out.at(-1).Status,1);
 mode = 0;
 assert.equal(configure({AutoTheme:1, ShareHealth:1}).ShareHealth,1);
+handlers.appmessage({payload:{WatchPower:85, WatchPage:4}});
+assert.equal(transfers.at(-1).method,'POST');
 assert.equal(configure({AutoTheme:0, ShareHealth:1}).ShareHealth,0);
+mode = 7;
+assert.match(saveConfig({AutoTheme:1}).helper, /Pairing token rejected/);
+assert.equal(saveConfig({AutoTheme:1}, '').bridgeTokenSaved,false);
+assert(transfers.filter(r => r.url.includes('127.0.0.1')).every(r => r.authorization === 'Bearer ' + pairingFixture));
+assert(transfers.filter(r => r.url.includes('open-meteo.com')).every(r => r.authorization === undefined));
+handlers.configmessage({data:{type:'get'}, respond:r => {
+  assert.equal(r.bridgeTokenSaved,false);
+  assert.equal(r.bridgeToken,undefined);
+  assert.equal(r.settings.bridgeToken,undefined);
+}});
+assert(out.every(packet => packet.bridgeToken === undefined));
 console.log('Weather waits for a bridge fix after geolocation denial; health sharing has its own opt-in.');
+console.log('Pairing token gates loopback reads and writes and stays out of weather and watch messages.');
