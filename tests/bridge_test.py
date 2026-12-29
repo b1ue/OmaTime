@@ -72,6 +72,45 @@ class TestCpu(unittest.TestCase):
             (pid/"stat").write_text("123 (name with ) parens) "+" ".join(fields))
             self.assertEqual(om.process_ticks(proc),{(123,1000):90})
 
+    def test_catalog_filters_and_preserves_source_expiry(self):
+        now, wall = 1000, 1797712920
+        battery = {"level": 80, "temp": 30, "voltage": 4.2, "cycles": 0, "saver": False}
+        extras = {source: (None, None) for source in
+                  ("battery", "calendar", "environment", "airpods", "agents", "steps")}
+        extras.update(battery=(battery, 20), steps=({"today": 0}, 15),
+                      environment=({"pressure": 1006.5}, 10),
+                      calendar=({"start": wall + 70, "today": 2}, 30))
+        android = {
+            "network": {"rx": 40960, "tx": 0, "uptime": 100},
+            "prevNetwork": {"rx": 20480, "tx": 999, "uptime": 80},
+            "modes": {"dnd": False, "wifi": False},
+            "notifications": {"count": 2, "items": ["private text"]},
+            "compass": {"heading": 23, "accuracy": "unreliable"},
+        }
+        ids = om.catalog_selection("25,29,32,34,35,42,45,48,49,50,62,63,67,67,00,74")
+        self.assertEqual(om.catalog_selection("25,x,30"), ())
+        self.assertEqual(om.catalog_selection(",".join(str(i) for i in range(25, 68))), tuple(range(25, 68)))
+        pressure = ((400, 1005.0), (990, 1006.5))
+        custom = ({"ttl": 30, "value": "TEST"}, 40)
+
+        def collect(age):
+            items = om.build_catalog(ids, extras, (android, age), custom, pressure, now, wall)
+            return {item["id"]: item for item in items}
+
+        readings = collect(25)
+        available = {i for i, item in readings.items() if item["until"]}
+        self.assertEqual(available, {25, 29, 32, 34, 42, 49, 50, 62, 63})
+        self.assertEqual((readings[48]["label"], readings[48]["value"]), ("MAG HEAD", ""))
+        self.assertEqual(readings[29]["value"], "0")
+        self.assertEqual(readings[34]["value"], "1.0 KB/S")
+        self.assertEqual(readings[42]["value"], "0")
+        self.assertEqual(readings[49]["value"], "+1.5 HPA/10M")
+        self.assertEqual(readings[50]["until"], wall + 70)
+        self.assertEqual(readings[62]["value"], "2 PENDING")
+        self.assertEqual(readings[63]["value"], "OFF")
+        self.assertEqual(readings[63]["until"], wall + om.TTLS["android"] - 25)
+        self.assertEqual(collect(90)[63]["until"], 0)
+
     def test_response_cache_and_http(self):
         sampler=om.Sampler("stat")
         now=time.monotonic()
@@ -92,6 +131,12 @@ class TestCpu(unittest.TestCase):
                 self.assertEqual(data["version"],1)
                 self.assertEqual(data["cpu"],42)
                 self.assertEqual(data["ram"],35)
+                self.assertNotIn("catalog", data)
+                with sampler.lock:
+                    sampler.extras["battery"] = ({"level":80, "temp":32, "charging":False, "saver":False}, now)
+                catalog_req = urllib.request.Request(req.full_url, headers={**headers, "X-OmaTime-Catalog": "25"})
+                with urllib.request.urlopen(catalog_req, timeout=1) as r:
+                    self.assertEqual([item["value"] for item in json.load(r)["catalog"]], ["32.0*C"])
                 sampler.cpu_report_at=now-31
                 with urllib.request.urlopen(req,timeout=1) as r: data=json.load(r)
                 self.assertIsNone(data["cpu"])

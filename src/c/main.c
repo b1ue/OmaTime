@@ -55,16 +55,29 @@ static bool bridge_metrics_visible(void) {
   if (face.page == COMPLICATIONS)
     for (int i=0;i<COMP_SLOTS;i++)
       if ((face.complications[i]>=COMP_PHONE && face.complications[i]<=COMP_DISK) ||
-          (face.complications[i]>=COMP_OMA_CAL && face.complications[i]<=COMP_OMA_STATUS))
+          (face.complications[i]>=COMP_OMA_CAL && face.complications[i]<COMP_COUNT))
         return true;
   return false;
 }
-static void phone_request(bool weather, bool view) {
+static bool has_native_favorites(void) {
+  uint8_t pages[PAGES];
+  int count = positions(face.prefs.order, pages);
+  for (int i = 0; i < count; i++)
+    if (pages[i] == COMPLICATIONS)
+      for (int j = 0; j < COMP_SLOTS; j++)
+        if (face.complications[j] >= COMP_NATIVE_1 && face.complications[j] <= COMP_NATIVE_5)
+          return true;
+  return false;
+}
+static void phone_request(bool weather, bool view, uint8_t favorite) {
   weather = weather && face.prefs.live;
   view = view && face.prefs.follow;
-  if (!face.connected || (!weather && !view)) return;
+  if (!face.connected) return;
+  if (favorite && !has_native_favorites()) favorite = 0;
+  if (!weather && !view && !favorite) return;
   DictionaryIterator *out;
   if (app_message_outbox_begin(&out) == APP_MSG_OK) {
+    if (favorite) dict_write_uint8(out, MESSAGE_KEY_FavRefresh, favorite);
     if (weather) dict_write_uint8(out, MESSAGE_KEY_Refresh, 1);
     if (view) {
       dict_write_uint8(out, MESSAGE_KEY_BridgeView, bridge_metrics_visible());
@@ -129,7 +142,8 @@ static void paint(Layer *layer, GContext *ctx) {
 static void go_home(void *unused) {
   home_timer = NULL;
   face.page = face.prefs.home;
-  phone_request(false,true);
+  if (face.page == COMPLICATIONS) face.rotation_step++;
+  phone_request(false, true, face.page == COMPLICATIONS ? 2 : 0);
   burst();
   layer_mark_dirty(display);
 }
@@ -152,7 +166,8 @@ static void tap(AccelAxisType axis, int32_t direction) {
       face.page = pages[(i + 1) % count];
       break;
     }
-  phone_request(false,true);
+  if (face.page == COMPLICATIONS) face.rotation_step++;
+  phone_request(false, true, face.page == COMPLICATIONS ? 2 : 0);
   burst();
   if (face.page != face.prefs.home && face.prefs.delay)
     home_timer = app_timer_register(1000 * face.prefs.delay, go_home, NULL);
@@ -172,7 +187,7 @@ static void battery(BatteryChargeState s) {
 static void connect(bool online) {
   face.connected = online;
   if (online)
-    phone_request(true,true);
+    phone_request(true, true, 2);
   layer_mark_dirty(display);
 }
 static void tick(struct tm *t, TimeUnits units) {
@@ -180,7 +195,8 @@ static void tick(struct tm *t, TimeUnits units) {
   burst();
   bool wx_due = n < requested || n - requested >= 1800 ||
       ((face.status >= 2 || !face.wx.at) && n - requested >= 600);
-  phone_request(wx_due,true);
+  if (face.page == COMPLICATIONS) face.rotation_step++;
+  phone_request(wx_due, true, face.page == COMPLICATIONS ? 1 : 0);
   layer_mark_dirty(display);
 }
 static int number(DictionaryIterator *it, uint32_t key, int fallback) {
@@ -267,6 +283,7 @@ static void inbox(DictionaryIterator *it, void *ctx) {
     persist_write_data(COMPLICATIONS_KEY, face.complications, sizeof face.complications);
     complication_health_forget(&face.comp_health);
     memset(face.native, 0, sizeof face.native);
+    memset(face.native_state, FAV_WAIT, sizeof face.native_state);
   }
   bool prefs_changed = memcmp(&s, &face.prefs, sizeof s) != 0;
   if (prefs_changed) {
@@ -282,6 +299,7 @@ static void inbox(DictionaryIterator *it, void *ctx) {
     if (!comp_enabled) {
       complication_health_forget(&face.comp_health);
       memset(face.native, 0, sizeof face.native);
+      memset(face.native_state, FAV_WAIT, sizeof face.native_state);
     }
     if (!health_enabled)
       health_forget(&face.health);
@@ -297,6 +315,7 @@ static void inbox(DictionaryIterator *it, void *ctx) {
       face.phone_charging = false;
       memset(face.sync_note, 0, sizeof face.sync_note);
       memset(face.oma, 0, sizeof face.oma);
+      memset(face.catalog, 0, sizeof face.catalog);
       face.cpu_at=face.ram_at=face.storage_at=face.phone_at=0;
     }
     if (!s.live || !s.local) {
@@ -331,9 +350,14 @@ static void inbox(DictionaryIterator *it, void *ctx) {
       NativeReading reading = {.until = GET(FavUntil, 0)};
       if (favorite_text(it, MESSAGE_KEY_FavLabel, reading.label, sizeof reading.label) &&
           favorite_text(it, MESSAGE_KEY_FavValue, reading.value, sizeof reading.value)) {
-        face.native[favorite] = reading;
+        int state = GET(FavState, reading.until > 0 ? FAV_READY : FAV_WAIT);
+        if (state >= 0 && state < FAV_STATE_COUNT) {
+          face.native[favorite] = reading;
+          face.native_state[favorite] = state;
+        }
       } else {
         memset(&face.native[favorite], 0, sizeof face.native[favorite]);
+        face.native_state[favorite] = FAV_WAIT;
       }
     }
   }
@@ -366,6 +390,9 @@ static void inbox(DictionaryIterator *it, void *ctx) {
       face.cpu_at=face.ram_at=face.storage_at=face.phone_at=0;
     }
   }
+  Tuple *catalog = dict_find(it, MESSAGE_KEY_OmaCatalog);
+  if (s.follow && catalog && catalog->type == TUPLE_BYTE_ARRAY)
+    catalog_receive(&face, catalog->value->data, catalog->length);
   int oma = GET(OmaIndex, -1);
   if (s.follow && oma >= 0 && oma < OMA_COUNT) {
     NativeReading reading = {.until = GET(OmaUntil, 0)};
@@ -377,7 +404,7 @@ static void inbox(DictionaryIterator *it, void *ctx) {
     }
   }
   if (!prefs_changed && ((slots_ok && slots_changed) || health_choice == 0 || health_choice == 1))
-    phone_request(false,true);
+    phone_request(false, true, face.page == COMPLICATIONS ? 2 : 0);
   bool new_scene = false;
   if (s.live) {
     face.status = GET(Status, face.status);

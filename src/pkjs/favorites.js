@@ -1,6 +1,8 @@
 // Native favourite readings. The phone owns provider selection and refresh.
 // No Web requests, storage or provider action calls here.
 var FIRST = 16, COUNT = 5;
+var WAIT = 0, READY = 1, ALLOW = 2, EMPTY = 3, STALE = 4, UNAVAILABLE = 5, NOT_SET = 6;
+var RETRY_SECONDS = 45;
 function display(text, max) {
   if (typeof text !== 'string') return '';
   text = text.replace(/\u2212|\u2013|\u2014/g, '-')
@@ -72,35 +74,44 @@ function selected(prefs) {
   });
   return ids.sort();
 }
-function create(pebble, send) {
-  var generation = 0, sub = null, children = [], active = [], signature = null, revision = 0;
+function create(pebble, send, clock) {
+  var now = clock || function() { return Math.floor(Date.now()/1000); };
+  var generation = 0, sub = null, groups = [], active = [], signature = null, revision = 0;
+  var wakeCurrent = null;
   function close(handle) { try { if (handle && typeof handle.unsubscribe === 'function') handle.unsubscribe(); } catch(e) {} }
   function shutChildren() {
     revision++;
-    var old = children; children = [];
-    old.forEach(close);
+    var old = groups; groups = [];
+    old.forEach(function(g) { close(g.handle); });
   }
   function stop() {
     generation++;
     var old = sub; sub = null;
-    close(old); shutChildren(); active = []; signature = null;
+    close(old); shutChildren(); active = []; signature = null; wakeCurrent = null;
   }
-  function publish(i, title, value, until) {
+  function publish(i, title, value, until, state) {
     // Strings contain only glyphs the watch can draw. No sensitive data is logged.
     send({FavIndex:i, FavLabel:display(title,8) || 'FAV '+(i+1),
-          FavValue:display(value,22) || '--', FavUntil:until || 0});
+          FavValue:display(value,22) || '--', FavUntil:until || 0, FavState:state});
   }
   function start(prefs) {
     stop();
     active = selected(prefs);
     if (!active.length) return;
     var epoch = generation;
-    function clear() { active.forEach(function(i) { publish(i,'FAV '+(i+1),'',0); }); }
-    clear();
-    if (typeof pebble.subscribeToSource !== 'function') return;
-    function failed() {
-      if (generation !== epoch) return;
-      shutChildren(); signature = null; clear();
+    function clear(state) { active.forEach(function(i) { publish(i,'FAV '+(i+1),'',0,state); }); }
+    if (typeof pebble.subscribeToSource !== 'function') {
+      clear(UNAVAILABLE);
+      return;
+    }
+    clear(WAIT);
+    var prefsAttempt = 0, prefsRun = 0, prefsState = WAIT;
+
+    function put(c, value, until, state) {
+      c.until = until;
+      c.value = value;
+      c.state = state;
+      publish(c.i, c.lastLabel || label(c.d), value, until, state);
     }
     function preferences(data) {
       if (generation !== epoch) return;
@@ -111,65 +122,131 @@ function create(pebble, send) {
       signature = next;
       shutChildren();
       var rev = revision;
-      clear();
-      var groups = [];
       choices.forEach(function(c) {
-        if (!c.d) return;
+        if (!c.d) {
+          publish(c.i, 'FAV '+(c.i+1), '', 0, NOT_SET);
+          return;
+        }
         var g = groups.find(function(g) { return g.category === c.d.category && g.item === c.d.item; });
         if (!g) {
-          g = {category:c.d.category, item:c.d.item, choices:[], properties:[]};
+          g = {category:c.d.category, item:c.d.item, choices:[], properties:[], run:0};
           groups.push(g);
         }
+        put(c,'',0,WAIT);
         g.choices.push(c);
         if (g.properties.indexOf(c.d.property) < 0) g.properties.push(c.d.property);
         if (c.d.category === 'finance' && c.d.item === 'stock' && g.properties.indexOf('ticker') < 0)
           g.properties.push('ticker');
       });
       groups.forEach(function(g) {
-        function live() { return generation === epoch && revision === rev; }
-        function error() {
-          if (!live()) return;
-          g.choices.forEach(function(c) { publish(c.i, c.lastLabel || label(c.d), '', 0); });
+        function subscribe() {
+          g.attempt = now();
+          var run = ++g.run;
+          close(g.handle);
+          g.handle = null;
+          function live() { return generation === epoch && revision === rev && g.run === run; }
+          function error(err) {
+            if (!live()) return;
+            var code = err && err.code;
+            var status = code === 'PLUGIN_UNAVAILABLE' || code === 'INVALID_REQUEST' ? UNAVAILABLE : WAIT;
+            var n = now();
+            g.choices.forEach(function(c) {
+              // A transient provider error leaves a still-valid reading on the watch.
+              if (code === 'PERMISSION_DENIED') put(c,'',0,ALLOW);
+              else if (c.state !== ALLOW && c.until <= n)
+                put(c,'',0,(c.until || c.state === STALE) ? STALE : status);
+            });
+          }
+          function update(data) {
+            if (!live()) return;
+            var instances = data && Array.isArray(data.instances) ? data.instances : [];
+            var n = now(), valid = data && data.validUntilMs;
+            var until = typeof valid === 'number' && isFinite(valid) ? Math.floor(valid/1000) : n+300;
+            until = Math.min(until, n+86400, 2147483647);
+            g.choices.forEach(function(c) {
+              var instance = instances[c.d.index];
+              var p = instance && instance.properties;
+              // Use the instance selected by the preference at first successful read,
+              // then keep a stock ticker stable during temporary gaps in quote data.
+              // If a provider has no stable ID, follow the documented index.
+              if (c.instanceId !== undefined) {
+                instance = instances.find(function(x) { return x && x.instanceId === c.instanceId; });
+                p = instance && instance.properties;
+              } else if (c.d.category === 'finance' && c.d.item === 'stock' && p &&
+                         instance.instanceId !== undefined && reading(p[c.d.property])) {
+                c.instanceId = instance.instanceId;
+              }
+              var value = p && reading(p[c.d.property]);
+              if (typeof value !== 'string') value = '';
+              var name = instance ? label(c.d,instance) : c.lastLabel || label(c.d);
+              c.lastLabel = name;
+              if (until <= n) {
+                if (c.until <= n) put(c,'',0,STALE);
+              } else if (value) {
+                put(c,value,until,READY);
+              } else if (c.until <= n) {
+                put(c,'',0,EMPTY);
+              }
+            });
+          }
+          try {
+            var handle = pebble.subscribeToSource({category:g.category,item:g.item,properties:g.properties,
+                                                     onData:update,onError:error});
+            if (live()) g.handle = handle; else close(handle);
+          } catch(e) { error(e); }
         }
-        function update(data) {
-          if (!live()) return;
-          var instances = data && Array.isArray(data.instances) ? data.instances : [];
-          var n = Math.floor(Date.now()/1000), valid = data && data.validUntilMs;
-          var until = typeof valid === 'number' && isFinite(valid) ? Math.floor(valid/1000) : n+300;
-          until = Math.min(until, n+86400, 2147483647);
-          g.choices.forEach(function(c) {
-            var instance = instances[c.d.index];
-            var p = instance && instance.properties;
-            // Use the instance selected by the preference at first successful read,
-            // then keep a stock ticker stable during temporary gaps in quote data.
-            // If a provider has no stable ID, follow the documented index.
-            if (c.instanceId !== undefined) {
-              instance = instances.find(function(x) { return x && x.instanceId === c.instanceId; });
-              p = instance && instance.properties;
-            } else if (c.d.category === 'finance' && c.d.item === 'stock' && p &&
-                       instance.instanceId !== undefined && reading(p[c.d.property])) {
-              c.instanceId = instance.instanceId;
-            }
-            var value = p && reading(p[c.d.property]);
-            if (typeof value !== 'string') value = '';
-            var name = instance ? label(c.d,instance) : c.lastLabel || label(c.d);
-            c.lastLabel = name;
-            publish(c.i, name, until > n ? value : '', until > n && value ? until : 0);
-          });
-        }
-        try {
-          var handle = pebble.subscribeToSource({category:g.category,item:g.item,properties:g.properties,
-                                                   onData:update,onError:error});
-          if (live()) children.push(handle); else close(handle);
-        } catch(e) { error(); }
+        g.subscribe = subscribe;
+        subscribe();
       });
     }
-    try {
-      var handle = pebble.subscribeToSource({category:'preferences',item:'complications',
-                                              onData:preferences,onError:failed});
-      if (generation === epoch) sub = handle; else close(handle);
-    } catch(e) { failed(); }
+    function subscribePreferences() {
+      prefsAttempt = now();
+      var run = ++prefsRun;
+      close(sub);
+      sub = null;
+      function live() { return generation === epoch && prefsRun === run; }
+      function failed(err) {
+        if (!live()) return;
+        var code = err && err.code;
+        prefsState = code === 'PERMISSION_DENIED' ? ALLOW :
+            code === 'PLUGIN_UNAVAILABLE' ? UNAVAILABLE : WAIT;
+        if (prefsState === ALLOW) {
+          shutChildren();
+          signature = null;
+          clear(ALLOW);
+        } else if (signature === null) {
+          clear(prefsState);
+        }
+      }
+      try {
+        var handle = pebble.subscribeToSource({category:'preferences',item:'complications',
+          onData:function(data) {
+            if (!live()) return;
+            prefsState = READY;
+            preferences(data);
+          },
+          onError:failed});
+        if (live()) sub = handle; else close(handle);
+      } catch(e) { failed(); }
+    }
+    wakeCurrent = function(replay) {
+      var n = now();
+      if (prefsState !== ALLOW && prefsState !== READY && n - prefsAttempt >= RETRY_SECONDS) {
+        subscribePreferences();
+      }
+      groups.forEach(function(g) {
+        if (replay) g.choices.forEach(function(c) {
+          if (c.until > n) publish(c.i, c.lastLabel, c.value, c.until, READY);
+        });
+        if (n - g.attempt < RETRY_SECONDS) return;
+        var needsData = g.choices.some(function(c) {
+          return c.state !== ALLOW && c.until <= n;
+        });
+        if (needsData) g.subscribe();
+      });
+    };
+    subscribePreferences();
   }
-  return {start:start,stop:stop};
+  return {start:start,stop:stop,wake:function(replay) { if (wakeCurrent) wakeCurrent(replay); }};
 }
 module.exports = {create:create,display:display,reading:reading,selected:selected};

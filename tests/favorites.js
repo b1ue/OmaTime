@@ -6,11 +6,12 @@ let api = {subscribeToSource(req) {
   const c = {req, closed:false}; calls.push(c);
   return {unsubscribe:()=>{c.closed=true;}};
 }};
-let controller = fav.create(api,p=>packets.push(p));
+let clock = 1797712920;
+let controller = fav.create(api,p=>packets.push(p),()=>clock);
 const st=text=>({shortText:{text}});
 const num=value=>({numericValue:{value}});
 const desc=(category,item,property,index)=>({properties:{category:st(category),item:st(item),property:st(property),index:num(index)}});
-const until=()=>Date.now()+60000;
+const until=()=>(clock+60)*1000;
 const q=(id,price,change)=>({instanceId:id,properties:{ticker:st(id),price:{shortText:{text:price},longText:{text:price+'  '+change}},day_change_percent:st(change)}});
 const source=()=>calls.findLast(c=>!c.closed&&c.req.category==='finance');
 const prefs=()=>calls.findLast(c=>!c.closed&&c.req.category==='preferences');
@@ -29,19 +30,39 @@ assert.equal(packet(0).FavLabel,'SPY');
 assert.equal(packet(0).FavValue,'$612.34');
 assert.equal(packet(1).FavLabel,'SPY %');
 assert.equal(packet(1).FavValue,'+0.85%');
-assert(packet(0).FavUntil>Date.now()/1000);
+assert(packet(0).FavUntil>clock);
 prefs().req.onData({instances:selection});
 assert.equal(calls.length,2); // identical preference updates do not churn subscriptions
 source().req.onData({validUntilMs:until(),instances:[q('SPY','$613.00','+0.95%')]});
 assert.equal(packet(0).FavValue,'$613.00'); // earlier ticker dropped out
 source().req.onData({validUntilMs:until(),instances:[q('QQQ','$400.00','-0.30%')]});
-assert.equal(packet(0).FavValue,'--'); // never use QQQ's price as SPY
+assert.equal(packet(0).FavValue,'$613.00'); // never use QQQ's price as SPY
 assert.equal(packet(0).FavLabel,'SPY');
-source().req.onData({validUntilMs:Date.now()-2000,instances:[q('SPY','$614.00','+1.00%')]});
+source().req.onError({code:'TIMEOUT'});
+assert.equal(packet(0).FavValue,'$613.00');
+const beforeReplay=packets.length;
+controller.wake(true);
+assert.equal(packets.length,beforeReplay+2);
+assert.equal(packet(0).FavUntil,clock+60); // replays preserve the original expiry
+clock+=61;
+source().req.onData({validUntilMs:(clock-2)*1000,instances:[q('SPY','$614.00','+1.00%')]});
 assert.equal(packet(0).FavUntil,0);
+assert.equal(packet(0).FavState,4); // stale
+let expired=source();
+controller.wake(false);
+assert(expired.closed);
+let fresh=source();
+controller.wake(false);
+assert.strictEqual(source(),fresh); // repeated wake is rate limited
+expired.req.onData({validUntilMs:until(),instances:[q('SPY','$999.00','+10.00%')]});
 assert.equal(packet(0).FavValue,'--');
+source().req.onData({validUntilMs:until(),instances:[q('SPY','$614.00','+1.00%')]});
 source().req.onError({code:'PERMISSION_DENIED'});
 assert.equal(packet(0).FavValue,'--');
+assert.equal(packet(0).FavState,2);
+clock+=45;
+controller.wake(false);
+assert.strictEqual(source(),fresh); // denied permissions do not prompt repeatedly
 source().req.onData({validUntilMs:until(),instances:[q('SPY','$615.00','+1.01%')]});
 assert.equal(packet(0).FavValue,'$615.00');
 let old=source();
@@ -61,9 +82,21 @@ calendar.req.onData({validUntilMs:until(),instances:[{instanceId:'1',properties:
 assert.equal(packet(4).FavValue,'FIRST MEETING');
 calendar.req.onData({validUntilMs:until(),instances:[{instanceId:'2',properties:{title:{longText:{text:'New meeting'}}}}]});
 assert.equal(packet(4).FavValue,'NEW MEETING'); // dynamic non-stock instances
-prefs().req.onError({code:'TIMEOUT'});
-assert(calendar.closed);
-assert.equal(packet(4).FavValue,'--');
+const oldPrefs=prefs();
+oldPrefs.req.onError({code:'TIMEOUT'});
+assert(!calendar.closed);
+assert.equal(packet(4).FavValue,'NEW MEETING');
+clock+=45;
+controller.wake(false);
+assert(oldPrefs.closed);
+assert(!calendar.closed);
+prefs().req.onData({instances:[null,null,null,null,desc('calendar','event','title',0)]});
+assert(!calendar.closed);
+clock+=16;
+controller.wake(false);
+assert(calendar.closed); // the expired configured favorite gets a new subscription
+prefs().req.onData({instances:[]});
+assert.equal(packet(4).FavState,6); // unconfigured slots have no provider to restart
 controller.stop();
 assert(calls.every(c=>c.closed));
 assert.equal(fav.display('−$12.34 +0.50%',22),'-$12.34 +0.50%');

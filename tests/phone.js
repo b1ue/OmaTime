@@ -54,7 +54,7 @@ class TestXHR {
   }
 }
 vm.runInNewContext(fs.readFileSync(__dirname + '/../src/pkjs/index.js', 'utf8'), {
-  require: k => k === './favorites' ? require('../src/pkjs/favorites') : k === './helper' ? require('../src/pkjs/helper') : data,
+  require: k => require('../src/pkjs/' + k),
   localStorage: {getItem: k => storage[k], setItem: (k, v) => storage[k] = v},
   Pebble: {
     addEventListener: (name, fn) => handlers[name] = fn,
@@ -250,14 +250,16 @@ assert.equal(configure({Order:7,Home:6}).Order,7);
 assert.equal(configure({Order:1234567,Home:6}).Home,6);
 assert.equal(configure({Order:12345677}).Order,12345);
 assert.equal(configure({Order:8}).Order,12345);
-const bad = configure({Comp1:-1,Comp2:25,Comp3:0.5});
+const bad = configure({Comp1:-1,Comp2:74,Comp3:0.5});
 assert.deepEqual([bad.Comp1,bad.Comp2,bad.Comp3],[0,1,2]);
 assert.equal(configure({}).Order,12345);
 console.log('Seven-page settings, complication IDs and persistence passed.');
 
 const omaComps = configure({Order:7,Home:6,Comp1:21,Comp2:22,Comp3:24});
 assert.deepEqual([omaComps.Comp1,omaComps.Comp2,omaComps.Comp3],[21,22,24]);
-console.log('Omalauncher 0.4.0 complication IDs (21-24) passed.');
+const catalogComps = configure({Order:7,Home:6,Comp1:25,Comp2:68,Comp3:73});
+assert.deepEqual([catalogComps.Comp1,catalogComps.Comp2,catalogComps.Comp3],[25,68,73]);
+console.log('Omalauncher fixed and rotation IDs passed.');
 
 const native = configure({Order:7,Home:6,Comp1:16,Comp2:20,Comp3:19});
 assert.deepEqual([native.Comp1,native.Comp2,native.Comp3],[16,20,19]);

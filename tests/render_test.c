@@ -203,8 +203,35 @@ static void native_checks(void) {
   assert(!differences(0,228));
   f.connected=false;
   draw_face(&pixels[0][0],208,&f);
-  assert(differences(153,167)>0 && !differences(130,144));
+  assert(differences(153,167)>0 && differences(130,144)>0);
   puts("Native readings: stock glyphs, long-value fit, expiry and disconnect passed.");
+}
+static void catalog_checks(void) {
+  Face f = {.now = 1000};
+  uint8_t packet[CATALOG_RECORD_BYTES * 2] = {
+    25, 0x4c, 0x04, 0, 0, 'B','A','T',' ','T','E','M','P', '3','0','*','C',
+    [CATALOG_RECORD_BYTES] = 27, 0x4c, 0x04, 0, 0, 'W',0,0,0,0,0,0,0, '1',' ','W'
+  };
+  catalog_receive(&f, packet, sizeof packet);
+  assert(!strcmp(f.catalog[0].label, "BAT TEMP"));
+  assert(!strcmp(f.catalog[0].value, "30*C"));
+  assert(catalog_pick(&f, COMP_ROTATE_POWER, 0) == 25);
+  assert(catalog_pick(&f, COMP_ROTATE_POWER, 1) == 27);
+  assert(catalog_pick(&f, COMP_ROTATE_SYSTEM, 0) == -1);
+  f.rotation_step++;
+  assert(catalog_pick(&f, COMP_ROTATE_POWER, 0) == 27);
+  f.phone = 30;
+  f.phone_at = f.now;
+  assert(catalog_pick(&f, COMP_ROTATE_POWER, 2) == COMP_PHONE);
+  f.now = 1100;
+  assert(catalog_pick(&f, COMP_ROTATE_ALL, 0) == COMP_PHONE);
+  f.now = 1155;
+  assert(catalog_pick(&f, COMP_ROTATE_ALL, 0) == -1);
+  packet[5] = '\n';
+  catalog_receive(&f, packet, sizeof packet);
+  assert(!strcmp(f.catalog[0].label, "BAT TEMP"));
+  catalog_receive(&f, packet, sizeof packet - 1);
+  assert(f.catalog[0].until == 1100);
 }
 static void bridge_checks(void) {
   Face f = {.prefs=DEFAULT_PREFS,.page=SYSTEM,.hour=12,.minute=30,.battery=87,
@@ -290,6 +317,7 @@ int main(void) {
   omalauncher_v4_checks();
   bridge_checks();
   native_checks();
+  catalog_checks();
   complication_checks();
   model_checks();
   ridge_checks();

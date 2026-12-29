@@ -175,3 +175,68 @@ uint32_t history_median(const uint32_t *values, uint8_t mask, unsigned count) {
   uint32_t a = sorted[(n - 1) / 2], b = sorted[n / 2];
   return a + (b - a) / 2;
 }
+
+// Each record is ID, absolute expiry (little endian), label and value.
+static bool catalog_text(const uint8_t *text, unsigned size) {
+  bool ended = false;
+  for (unsigned i = 0; i < size; i++) {
+    if (!text[i]) ended = true;
+    else if (ended || text[i] < 32 || text[i] > 126) return false;
+  }
+  return true;
+}
+void catalog_receive(Face *f, const uint8_t *data, unsigned size) {
+  if (size % CATALOG_RECORD_BYTES || size > CATALOG_RECORD_BYTES * CATALOG_PACKET_RECORDS)
+    return;
+  for (unsigned offset = 0; offset < size; offset += CATALOG_RECORD_BYTES) {
+    const uint8_t *record = data + offset;
+    int index = record[0] - COMP_CATALOG_FIRST;
+    if (index < 0 || index >= CATALOG_COUNT) continue;
+    uint32_t until = (uint32_t)record[1] | (uint32_t)record[2] << 8 |
+                     (uint32_t)record[3] << 16 | (uint32_t)record[4] << 24;
+    const uint8_t *label = record + 5, *value = label + NATIVE_LABEL - 1;
+    // The wire reserves 8/22 printable characters; both buffers add a NUL.
+    if (until > INT32_MAX || !catalog_text(label, NATIVE_LABEL - 1) ||
+        !catalog_text(value, NATIVE_VALUE - 1))
+      continue;
+    NativeReading reading = {.until = (int32_t)until};
+    memcpy(reading.label, label, NATIVE_LABEL - 1);
+    memcpy(reading.value, value, NATIVE_VALUE - 1);
+    f->catalog[index] = reading;
+  }
+}
+bool metric_available(int32_t now, int value, int32_t at, int ttl) {
+  int64_t age = (int64_t)now - at;
+  return value >= 0 && value <= 100 && at > 0 && age >= -30 && age < ttl;
+}
+int catalog_pick(const Face *f, int mode, unsigned row) {
+  static const uint8_t starts[] = {25, 32, 42, 50, 62, COMP_ROTATE_ALL};
+  if (mode < COMP_ROTATE_ALL || mode >= COMP_COUNT) return -1;
+  int first = 0, last = CATALOG_COUNT;
+  if (mode != COMP_ROTATE_ALL) {
+    int group = mode - COMP_ROTATE_POWER;
+    first = starts[group] - COMP_CATALOG_FIRST;
+    last = starts[group + 1] - COMP_CATALOG_FIRST;
+  }
+  uint8_t available[CATALOG_COUNT + 7];
+  unsigned count = 0;
+  if ((mode == COMP_ROTATE_ALL || mode == COMP_ROTATE_POWER) &&
+      metric_available(f->now, f->phone, f->phone_at, 155))
+    available[count++] = COMP_PHONE;
+  if (mode == COMP_ROTATE_ALL || mode == COMP_ROTATE_SYSTEM) {
+    if (metric_available(f->now, f->cpu, f->cpu_at, 35))
+      available[count++] = COMP_CPU;
+    if (metric_available(f->now, f->ram, f->ram_at, 95))
+      available[count++] = COMP_RAM;
+    if (metric_available(f->now, f->storage, f->storage_at, 185))
+      available[count++] = COMP_DISK;
+  }
+  if (mode == COMP_ROTATE_ALL || mode == COMP_ROTATE_DAY)
+    for (int i = 0; i < 3; i++)
+      if (f->oma[i].until > f->now && f->oma[i].value[0])
+        available[count++] = COMP_OMA_CAL + i;
+  for (int i = first; i < last; i++)
+    if (f->catalog[i].until > f->now && f->catalog[i].value[0])
+      available[count++] = i + COMP_CATALOG_FIRST;
+  return count ? available[(f->rotation_step + row) % count] : -1;
+}

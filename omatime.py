@@ -45,10 +45,12 @@ TTLS = {
     "environment": 180,
     "airpods": 120,
     "agents": 60,
+    "steps": 150,
+    "android": 85,
 }
 WATCH_TTLS = {"battery": 180, "charging": 180, "page": 180, "steps": 180, "bpm": 120}
 HEALTH_FIELDS = ("steps", "bpm")
-HELPER_VERSION = "3.2.0"
+HELPER_VERSION = "3.3.0"
 WIDGET_MANAGED = os.environ.get("OMATIME_WIDGET_BRIDGE") == "1"
 
 PAGE_NAMES = (
@@ -246,6 +248,7 @@ def battery_info():
         "saver": bool(v.get("saver")),
         "temp": round(float(temp), 1) if isinstance(temp, (int, float)) and math.isfinite(temp) else None,
         "status": str(v.get("status") or ""),
+        **{k: v.get(k) for k in ("voltage", "cycles", "health", "plugged")},
     }
 
 
@@ -275,26 +278,31 @@ def calendar_next():
             all_day.append((start, title))
         else:
             timed.append((start, end or start + 3600, title))
+    today = datetime.fromtimestamp(now).date()
+    later_today = sum(now < start and datetime.fromtimestamp(start).date() == today
+                      for start, _, _ in timed)
+    next_start = min((start for start, _, _ in timed if start > now), default=None)
+    stats = {"start": next_start, "today": later_today}
     timed.sort(key=lambda x: x[0])
     if timed:
         start, end, title = timed[0]
         dt = datetime.fromtimestamp(start)
         now_dt = datetime.fromtimestamp(now)
         if start <= now < end:
-            return {"label": "NOW", "value": title}
+            return {"label": "NOW", "value": title, **stats}
         if dt.date() == now_dt.date():
             prefix = dt.strftime("%H:%M ")
         else:
             prefix = dt.strftime("%a %H:%M ")
-        return {"label": "NEXT", "value": prefix + title}
+        return {"label": "NEXT", "value": prefix + title, **stats}
     all_day.sort(key=lambda x: x[0])
     if all_day:
         start, title = all_day[0]
         dt = datetime.fromtimestamp(start)
         now_dt = datetime.fromtimestamp(now)
         label = "TODAY" if dt.date() == now_dt.date() else dt.strftime("%a").upper()
-        return {"label": label, "value": title}
-    return {"label": "NEXT", "value": "FREE"}
+        return {"label": label, "value": title, **stats}
+    return {"label": "NEXT", "value": "FREE", **stats}
 
 
 def environment_info():
@@ -306,6 +314,11 @@ def environment_info():
         for k in ("pressure", "altitude", "light", "temp", "humidity")
         if isinstance(v.get(k), (int, float)) and math.isfinite(v[k])
     }
+
+
+def steps_info():
+    v = run_launcher_json(["steps"], timeout=2.0)
+    return v if isinstance(v, dict) else None
 
 
 def location_info():
@@ -335,7 +348,7 @@ def airpods_info():
     parts = []
     left = v.get("left") or {}
     right = v.get("right") or {}
-    headset = v.get("headset") or {}
+    headset = fields(v.get("headset"))
     if isinstance(headset.get("level"), (int, float)):
         parts.append(f"{round(headset['level'])}%")
     else:
@@ -351,9 +364,12 @@ def airpods_info():
     mode_map = {"anc": "ANC", "transparency": "TRN", "adaptive": "ADP", "off": "OFF"}
     if mode in mode_map:
         parts.append(mode_map[mode])
-    if not parts:
-        return None
-    return {"label": "PODS", "value": " ".join(parts)}
+    levels = {}
+    for key in ("left", "right", "case", "headset"):
+        part = v.get(key)
+        if isinstance(part, dict):
+            levels[key] = part.get("level")
+    return {"label": "PODS", "value": " ".join(parts), "mode": mode, **levels}
 
 
 def active_agents(proc=PROC):
@@ -652,6 +668,200 @@ class CpuMeter:
         }
 
 
+# IDs are shared with the watch, phone script and settings page.
+def catalog_selection(header):
+    if not re.fullmatch(r"[0-9,]{2,128}", header):
+        return ()
+    return tuple(sorted({int(i) for i in header.split(",")
+                         if len(i) == 2 and 25 <= int(i) <= 67}))
+
+
+def fields(value):
+    return value if isinstance(value, dict) else {}
+
+
+def reading_number(value, low, high):
+    return value if type(value) in (int, float) and low <= value <= high else None
+
+
+def numeric(value, low, high, fmt):
+    number = reading_number(value, low, high)
+    return fmt.format(number) if number is not None else None
+
+
+def toggle(value):
+    return ("ON" if value else "OFF") if type(value) is bool else None
+
+
+def byte_count(value, suffix=""):
+    value = reading_number(value, 0, 2**60)
+    if value is None:
+        return None
+    for unit in ("B", "KB", "MB", "GB", "TB", "PB"):
+        if value < 1024 or unit == "PB":
+            return f"{value:.0f} {unit}{suffix}" if unit == "B" else f"{value:.1f} {unit}{suffix}"
+        value /= 1024
+
+
+def span(seconds):
+    seconds = reading_number(seconds, 0, 31_536_000)
+    if seconds is None:
+        return None
+    if seconds < 60:
+        return "UNDER 1 MIN"
+    minutes = math.ceil(seconds / 60)
+    days, tail = divmod(minutes, 1440)
+    hours, minutes = divmod(tail, 60)
+    if days:
+        return f"{days}D {hours}H"
+    return f"{hours}H {minutes}M" if hours else f"{minutes} MIN"
+
+
+def build_catalog(ids, extras, android_entry, custom_entry, pressure, now, wall):
+    readings = []
+    wanted = set(ids)
+    android, aa = android_entry
+    android = fields(android)
+
+    def add(id, label, value, age, ttl, deadline=None):
+        if id not in wanted:
+            return
+        until = int(wall + ttl - age) if age is not None else 0
+        if deadline is not None:
+            until = min(until, int(deadline))
+        text = value.strip()[:200] if isinstance(value, str) and until > wall else ""
+        readings.append({"id": id, "label": label[:32], "value": text, "until": until if text else 0})
+
+    def group(source, rows):
+        age = aa if source == "android" else extras[source][1]
+        for id, label, value in rows:
+            add(id, label, value, age, TTLS[source])
+
+    bat, cal, env, pods, steps = (fields(extras[k][0]) for k in
+                                 ("battery", "calendar", "environment", "airpods", "steps"))
+    power = fields(android.get("power"))
+    group("battery", (
+        (25, "BAT TEMP", numeric(bat.get("temp"), -50, 120, "{:.1f}*C")),
+        (26, "BAT VOLT", numeric(bat.get("voltage"), 0.01, 100, "{:.2f} V")),
+        (29, "CYCLES", numeric(bat.get("cycles"), 0, 100000, "{:.0f}")),
+        (30, "HEALTH", bat.get("health")),
+        (31, "PLUG", bat.get("plugged") or ("UNPLUGGED" if bat.get("status") == "discharging" else None)),
+    ))
+    group("android", (
+        (27, "BAT WATT", numeric(power.get("watts"), -500, 500, "{:+.1f} W")),
+        (28, "FULL IN", span(power.get("chargeTime"))),
+    ))
+
+    modes = fields(android.get("modes"))
+    sim = fields(android.get("sim"))
+    carrier = sim.get("carrier")
+    signal = numeric(sim.get("signal"), 0, 4, "{:.0f}/4")
+    if isinstance(carrier, str) and carrier:
+        signal = f"{signal} {carrier}" if signal else carrier
+    net, previous = (fields(android.get(k)) for k in ("network", "prevNetwork"))
+    uptime = reading_number(net.get("uptime"), 0, 31_536_000)
+    previous_at = reading_number(previous.get("uptime"), 0, 31_536_000)
+    elapsed = uptime - previous_at if uptime is not None and previous_at is not None else 0
+    mobile = [reading_number(net.get(k), 0, 2**56) for k in ("mobileRx", "mobileTx")]
+
+    def rate(key):
+        current = reading_number(net.get(key), 0, 2**56)
+        old = reading_number(previous.get(key), 0, 2**56)
+        if 0 < elapsed <= 90 and current is not None and old is not None and current >= old:
+            return byte_count((current - old) / elapsed, "/S")
+
+    def used(key):
+        sizes = fields(fields(android.get("system")).get(key))
+        total = reading_number(sizes.get("total"), 1, 2**60)
+        value = reading_number(sizes.get("used"), 0, total) if total else None
+        return f"{value / total:.0%} USED" if value is not None else None
+
+    group("android", (
+        (32, "WI-FI", toggle(modes.get("wifi"))),
+        (33, "CELL", signal if sim.get("present") else None),
+        (34, "NET RX/S", rate("rx")),
+        (35, "NET TX/S", rate("tx")),
+        (36, "NET RX", byte_count(net.get("rx"))),
+        (37, "NET TX", byte_count(net.get("tx"))),
+        (38, "MOBILE", byte_count(sum(mobile)) if None not in mobile else None),
+        (39, "UPTIME", span(fields(android.get("system")).get("uptime"))),
+        (40, "ANDROID", used("storage")),
+        (41, "AND RAM", used("memory")),
+    ))
+    group("steps", ((42, "PH STEPS", numeric(steps.get("today"), 0, 500_000, "{:.0f}")),))
+    heading = fields(android.get("compass"))
+    heading_text = numeric(heading.get("heading"), 0, 360, "{:.0f}*") if (
+        heading.get("accuracy") in ("high", "medium")
+    ) else None
+    group("android", ((48, "MAG HEAD", heading_text),))
+    trend = None
+    if pressure and 0 <= now - pressure[-1][0] <= TTLS["environment"]:
+        candidates = [(ts, value) for ts, value in pressure if 240 <= pressure[-1][0] - ts <= 900]
+        if candidates:
+            last_at, last_value = pressure[-1]
+            ts, value = min(candidates, key=lambda sample: abs(last_at - sample[0] - 600))
+            minutes = round((last_at - ts) / 60)
+            trend = f"{last_value - value:+.1f} HPA/{minutes}M"
+    group("environment", (
+        (43, "LIGHT", numeric(env.get("light"), 0, 300_000, "{:.0f} LUX")),
+        (44, "BARO", numeric(env.get("pressure"), 200, 1300, "{:.1f} HPA")),
+        (45, "BARO ALT", numeric(env.get("altitude"), -1500, 20_000, "{:.0f} M")),
+        (46, "AIR TEMP", numeric(env.get("temp"), -100, 100, "{:.1f}*C")),
+        (47, "HUMIDITY", numeric(env.get("humidity"), 0, 100, "{:.0f}%")),
+        (49, "BARO CHG", trend),
+    ))
+
+    def countdown(id, label, deadline, age, ttl):
+        until = reading_number(deadline, wall, wall + 31_536_000)
+        add(id, label, span(until - wall) if until else None, age, ttl, deadline=until)
+
+    countdown(50, "EVENT IN", cal.get("start"), extras["calendar"][1], TTLS["calendar"])
+    group("calendar", ((51, "EVENTS", numeric(cal.get("today"), 0, 10000, "{:.0f} TODAY")),))
+    alarm = fields(android.get("alarm"))
+    countdown(52, "ALARM IN", alarm.get("time") if alarm.get("set") else None, aa, TTLS["android"])
+
+    media = fields(android.get("media"))
+    duration = reading_number(media.get("duration"), 1, 86400)
+    position = reading_number(media.get("position"), 0, duration) if duration else None
+    volume = fields(android.get("volume"))
+    group("android", (
+        (53, "ARTIST", media.get("artist")),
+        (54, "TRACK", f"{int(position)//60}:{int(position)%60:02d} / "
+                      f"{int(duration)//60}:{int(duration)%60:02d}" if position is not None else None),
+        (55, "VOLUME", "MUTED" if volume.get("muted") is True else
+                       numeric(volume.get("level"), 0, 100, "{:.0f}%")),
+        (61, "ALBUM", media.get("album")),
+    ))
+    for id, key, label in ((56, "left", "LEFT BUD"), (57, "right", "RGT BUD"),
+                           (58, "case", "POD CASE"), (59, "mode", "POD MODE"),
+                           (60, "headset", "HEADSET")):
+        owl_pods = fields(android.get("airpods"))
+        value, age, ttl = pods.get(key), extras["airpods"][1], TTLS["airpods"]
+        if owl_pods.get("connected") and aa is not None and aa < ttl:
+            if age is None or aa < age:
+                value, age, ttl = owl_pods.get(key), aa, TTLS["android"]
+        text = value if key == "mode" else numeric(value, 0, 100, "{:.0f}%")
+        add(id, label, text, age, ttl)
+
+    notifs = fields(android.get("notifications"))
+    group("android", (
+        (62, "INBOX", numeric(notifs.get("count"), 0, 10000, "{:.0f} PENDING")),
+        (63, "DND", toggle(modes.get("dnd"))),
+        (64, "RINGER", modes.get("ringer")),
+    ))
+    group("battery", ((65, "SAVER", toggle(bat.get("saver"))),))
+    agents, agent_age = extras["agents"]
+    add(66, "AGENTS", f"{len(agents)} ACTIVE" if isinstance(agents, list) else None,
+        agent_age, TTLS["agents"])
+    custom, age = custom_entry
+    custom = fields(custom)
+    ttl = reading_number(custom.get("ttl"), 15, 86400) or 300
+    label = custom.get("label")
+    add(67, label.strip() if isinstance(label, str) and label.strip() else "CUSTOM",
+        custom.get("value"), age, ttl)
+    return readings
+
+
 class Sampler:
     """The request handler never sleeps, shells out, or scans /proc."""
 
@@ -665,6 +875,8 @@ class Sampler:
         self.fast_until = self.last_request + FAST_FOR
         self.cache = {}
         self.extras = {}
+        self.pressure = deque(maxlen=16)
+        self.steps_until = 0
         self.watch_state = None
         self.watch_at = None
         self.last_watch_log = 0.0
@@ -675,7 +887,7 @@ class Sampler:
         self.cpu_report_at = self.last_request
         self.next_due = {
             "ram": 0, "disk": 0, "agents": 0,
-            "battery": 0, "calendar": 0, "environment": 0, "location": 0, "airpods": 0,
+            "battery": 0, "calendar": 0, "environment": 0, "location": 0, "airpods": 0, "steps": 0,
         }
         self.thread = threading.Thread(target=self.run, daemon=True, name="omatime-sampler")
         self.phone_thread = threading.Thread(target=self.run_phone, daemon=True, name="omatime-phone")
@@ -731,11 +943,13 @@ class Sampler:
             ("calendar", calendar_next, 60),
             ("environment", environment_info, 60),
             ("airpods", airpods_info, 45),
+            ("steps", steps_info, 45),
         )
         while not self.stop_event.is_set():
             now = time.monotonic()
             with self.lock:
                 active = now - self.last_request <= ACTIVE_FOR
+                wants_steps = now < self.steps_until
             if not active:
                 self.wake.wait(30)
                 continue
@@ -743,6 +957,8 @@ class Sampler:
             for name, fn, period in jobs:
                 if self.stop_event.is_set():
                     break
+                if name == "steps" and not wants_steps:
+                    continue
                 if now >= self.next_due[name]:
                     self.next_due[name] = now + period
                     ran_any = True
@@ -752,6 +968,8 @@ class Sampler:
                         with self.lock:
                             if name == "battery":
                                 self.cache["battery"] = (val["level"], ts)
+                            if name == "environment" and "pressure" in val:
+                                self.pressure.append((ts, val["pressure"]))
                             self.extras[name] = (val, ts)
             self.wake.wait(5.0 if not ran_any else 1.0)
 
@@ -900,7 +1118,7 @@ class Sampler:
                     pass
         return True
 
-    def response(self, is_watch_poll=True, request_metrics=False):
+    def response(self, is_watch_poll=True, request_metrics=False, catalog_ids=()):
         now = time.monotonic()
         wall = time.time()
         with self.lock:
@@ -920,6 +1138,9 @@ class Sampler:
                     self.last_poll_log = now
                     log_poll = True
             faster = not was_fast and now < self.fast_until
+            steps_requested = 42 in catalog_ids and now >= self.steps_until
+            if 42 in catalog_ids:
+                self.steps_until = now + ACTIVE_FOR
             result = dict(self.cpu_report)
             age = result["cpu_age_s"]
             if age is not None:
@@ -938,6 +1159,10 @@ class Sampler:
             cal, _ = self._fresh_extra("calendar", now)
             env, _ = self._fresh_extra("environment", now)
             loc, loc_age = self._fresh_extra("location", now)
+            if catalog_ids:
+                extras = {name: self._fresh_extra(name, now) for name in
+                          ("battery", "calendar", "environment", "airpods", "agents", "steps")}
+                pressure = tuple(self.pressure)
             if loc:
                 loc_age = max(loc_age, round(wall - loc["time"], 1))
                 if loc_age >= TTLS["location"]:
@@ -948,7 +1173,7 @@ class Sampler:
             watch_copy = dict(current_watch) if current_watch else None
             watch_age = round(max(0.0, now - self.watch_at), 1) if self.watch_at is not None else None
             poll_age = round(max(0.0, now - self.last_watch_poll), 1) if self.last_watch_poll is not None else None
-        if sampling_requested and (was_idle or faster):
+        if sampling_requested and (was_idle or faster or steps_requested):
             self.wake.set()
         if log_poll:
             ts = datetime.now().strftime("%H:%M:%S")
@@ -956,7 +1181,7 @@ class Sampler:
 
         theme_name = theme()
         pal = palette_for_current_theme(theme_name)
-        android_data, _ = read_json_if_fresh(ANDROID_CACHE, max_age=300)
+        android_data, android_age = read_json_if_fresh(ANDROID_CACHE, max_age=300)
         note = read_note_file()
         slots = self._build_slots(now, cal, env, pods_cli, agents or [], android_data or {})
 
@@ -978,6 +1203,10 @@ class Sampler:
             watch={**watch_copy, "age_s": watch_age} if watch_copy else None,
             last_poll_age_s=poll_age,
         )
+        if catalog_ids:
+            custom = read_json_if_fresh(CUSTOM_SLOT_FILE, max_age=3600) if 67 in catalog_ids else (None, None)
+            result["catalog"] = build_catalog(catalog_ids, extras, (android_data, android_age),
+                                              custom, pressure, now, wall)
         return result
 
 
@@ -1023,7 +1252,8 @@ class Feed(BaseHTTPRequestHandler):
         if not self._require_pairing():
             return
         if self.path == "/omatime/v1":
-            self._send_json(200, self.server.sampler.response(is_watch_poll=True))
+            ids = catalog_selection(self.headers.get("X-OmaTime-Catalog", ""))
+            self._send_json(200, self.server.sampler.response(is_watch_poll=True, catalog_ids=ids))
         else:
             self._send_json(200, self.server.sampler.response(
                 is_watch_poll=False, request_metrics=self.path.endswith("/metrics")

@@ -237,8 +237,7 @@ static bool bridge_alive(const Face *f) {
          f->now - f->sync_at < 180;
 }
 static int bridge_value(const Face *f, int value, int32_t at, int ttl) {
-  return bridge_alive(f) && value>=0 && value<=100 && at>0 &&
-         f->now+30>=at && (int64_t)f->now-at<ttl ? value : -1;
+  return bridge_alive(f) && metric_available(f->now, value, at, ttl) ? value : -1;
 }
 static void moon(int x, int y, int r, int degrees) {
 #ifdef HOST
@@ -718,10 +717,10 @@ static void native_text(int x, int y, const char *s, uint8_t color, bool right, 
         if (letters[k][j] & (16>>i)) box(x+i,y+j*2,1,2,color);
   }
 }
-static void slot_row(const Face *f, const NativeReading *r, const char *fallback, bool alive, int y) {
+static void slot_row(const Face *f, const NativeReading *r, const char *fallback, bool alive, const char *missing, int y) {
   const char *name = r->label[0] ? r->label : fallback;
   bool valid = alive && r->until > f->now && r->value[0];
-  const char *value = valid ? r->value : "--";
+  const char *value = valid ? r->value : missing;
   // Allow at least 6px between the two fields. At maximum both fit narrowly.
   int l = strlen(name), v = strlen(value);
   bool nl = false, nv = false;
@@ -736,13 +735,32 @@ static void slot_row(const Face *f, const NativeReading *r, const char *fallback
 static void native_row(const Face *f, int index, int y) {
   char fallback[9];
   snprintf(fallback, sizeof fallback, "FAV %d", index+1);
-  slot_row(f, &f->native[index], fallback, f->connected, y);
+  static const char *states[FAV_STATE_COUNT] = {
+    "WAIT", "STALE", "ALLOW", "NO DATA", "STALE", "NO SOURCE", "NOT SET"
+  };
+  const char *missing = f->connected ? states[f->native_state[index]] : "OFFLINE";
+  slot_row(f, &f->native[index], fallback, f->connected, missing, y);
 }
 static void oma_row(const Face *f, int index, int y) {
   static const char *fallbacks[OMA_COUNT] = {"NEXT", "MEDIA", "ALARM", "OMA"};
-  slot_row(f, &f->oma[index], fallbacks[index], bridge_alive(f), y);
+  slot_row(f, &f->oma[index], fallbacks[index], bridge_alive(f), "--", y);
 }
-static void complication_row(const Face *f, int id, int y) {
+static void complication_row(const Face *f, int id, unsigned row, int y) {
+  bool alive = bridge_alive(f);
+  if (id >= COMP_ROTATE_ALL && id < COMP_COUNT) {
+    static const char *const groups[] = {"OMA", "POWER", "SYSTEM", "SENSORS", "DAY", "FOCUS"};
+    int selected = alive ? catalog_pick(f, id, row) : -1;
+    if (selected < 0) {
+      const NativeReading blank = {0};
+      slot_row(f, &blank, groups[id - COMP_ROTATE_ALL], false, "--", y);
+      return;
+    }
+    id = selected;
+  }
+  if (id >= COMP_CATALOG_FIRST && id < COMP_ROTATE_ALL) {
+    slot_row(f, &f->catalog[id - COMP_CATALOG_FIRST], "OMA", alive, "--", y);
+    return;
+  }
   if (id >= COMP_NATIVE_1 && id <= COMP_NATIVE_5) {
     native_row(f,id-COMP_NATIVE_1,y);
     return;
@@ -864,7 +882,7 @@ static void complication_row(const Face *f, int id, int y) {
 static void complications_page(const Face *f) {
   terminal_top(f, "> DATA");
   for (int i = 0; i < COMP_SLOTS; ++i)
-    complication_row(f, f->complications[i], 130 + i * 23);
+    complication_row(f, f->complications[i], i, 130 + i * 23);
   terminal_bottom(f);
 }
 // Decorative offline relief. No elevation label until a real grid arrives.
