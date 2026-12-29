@@ -38,6 +38,7 @@ _Static_assert(sizeof themes / sizeof themes[0] == THEME_COUNT, "Missing theme")
 static uint8_t *buf;
 static int pitch;
 static Palette p;
+static bool dot_matrix;
 static uint32_t seed;
 static int rng(int n) {
   seed = seed * 1664525u + 1013904223u;
@@ -137,7 +138,7 @@ static void dot_clock(const int d[4], int y, bool colon) {
 static void clock_digits(const Face *f, int y) {
   int h = hour_of(f->hour, f->format24);
   int d[] = {h / 10, h % 10, f->minute / 10, f->minute % 10};
-  if (f->prefs.theme == THEME_DOT_MATRIX) {
+  if (dot_matrix) {
     dot_clock(d, y, f->prefs.colon);
     return;
   }
@@ -946,27 +947,25 @@ void draw_face(uint8_t *pixels, int stride, const Face *f) {
   pitch = stride;
   buf = pixels;
   seed = 830;
+  // Resolve the theme without putting the watch state and its catalog on the stack.
+  uint8_t theme = f->prefs.theme < THEME_COUNT ? f->prefs.theme : 0;
   bool custom_palette = false;
-  Face selected;
   if (bridge_alive(f)) {
     if (f->synced >= 0 && f->synced < THEME_COUNT) {
-      selected = *f;
-      selected.prefs.theme = selected.synced;
-      f = &selected;
+      theme = f->synced;
     } else if (f->has_sync_palette && palette_valid(f->sync_palette)) {
-      selected = *f;
-      selected.prefs.theme = 0;
-      f = &selected;
+      theme = 0;
       custom_palette = true;
     }
   }
+  dot_matrix = theme == THEME_DOT_MATRIX;
   if (custom_palette) {
     p = (Palette){f->sync_palette[0], f->sync_palette[1], f->sync_palette[2],
                   f->sync_palette[3], f->sync_palette[4], f->sync_palette[5],
                   f->sync_palette[6], f->sync_palette[7], f->sync_palette[8],
                   f->sync_palette[9]};
   } else {
-    p = themes[f->prefs.theme < THEME_COUNT ? f->prefs.theme : 0];
+    p = themes[theme];
   }
   box(0, 0, 200, 228, p.bg);
   bar(f);
@@ -986,8 +985,8 @@ void draw_face(uint8_t *pixels, int stride, const Face *f) {
   else
     topo(f);
   // Interleave sparse dark tones to suggest colors between LCD levels.
-  if (f->prefs.theme == THEME_SAULE || f->prefs.theme == THEME_EVERFOREST) {
-    bool warm = f->prefs.theme == THEME_SAULE;
+  if (theme == THEME_SAULE || theme == THEME_EVERFOREST) {
+    bool warm = theme == THEME_SAULE;
     for (int y = 0; y < 228; ++y) {
       uint8_t *row = buf + y * pitch;
       for (int x = y & 1; x < 200; x += 2) {

@@ -276,6 +276,17 @@ static void omalauncher_v4_checks(void) {
   assert(palette_valid(custom));
   uint8_t bad_pal[PALETTE_BYTES]={0xc0,0xc0,0xf3,0xf8,0xfc,0xcf,0xd5,0xc4,0xff,0xdc};
   assert(!palette_valid(bad_pal));
+  for (int theme = 0; theme < THEME_COUNT; theme++) {
+    f.prefs.theme = theme;
+    draw_face(&pixels[0][0],208,&f);
+    memcpy(comparison,pixels,sizeof comparison);
+    f.prefs.theme = (theme + 1) % THEME_COUNT;
+    f.synced = theme;
+    draw_face(&pixels[0][0],208,&f);
+    assert(!differences(0,228));
+    assert(f.prefs.theme == (theme + 1) % THEME_COUNT);
+    f.synced = -1;
+  }
   f.prefs.theme=THEME_DOT_MATRIX;
   draw_face(&pixels[0][0],208,&f);
   memcpy(comparison,pixels,sizeof comparison);
