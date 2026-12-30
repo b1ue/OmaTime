@@ -950,20 +950,19 @@ void draw_face(uint8_t *pixels, int stride, const Face *f) {
   // Resolve the theme without putting the watch state and its catalog on the stack.
   uint8_t theme = f->prefs.theme < THEME_COUNT ? f->prefs.theme : 0;
   bool custom_palette = false;
-  if (bridge_alive(f)) {
-    if (f->synced >= 0 && f->synced < THEME_COUNT) {
-      theme = f->synced;
-    } else if (f->has_sync_palette && palette_valid(f->sync_palette)) {
+  if (f->prefs.follow && synced_theme_valid(&f->synced_theme)) {
+    if (f->synced_theme.kind == SYNC_THEME_CUSTOM) {
       theme = 0;
       custom_palette = true;
+    } else {
+      theme = f->synced_theme.kind - 1;
     }
   }
   dot_matrix = theme == THEME_DOT_MATRIX;
   if (custom_palette) {
-    p = (Palette){f->sync_palette[0], f->sync_palette[1], f->sync_palette[2],
-                  f->sync_palette[3], f->sync_palette[4], f->sync_palette[5],
-                  f->sync_palette[6], f->sync_palette[7], f->sync_palette[8],
-                  f->sync_palette[9]};
+    const uint8_t *colors = f->synced_theme.colors;
+    p = (Palette){colors[0], colors[1], colors[2], colors[3], colors[4],
+                  colors[5], colors[6], colors[7], colors[8], colors[9]};
   } else {
     p = themes[theme];
   }

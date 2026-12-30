@@ -87,6 +87,25 @@ bool palette_valid(const uint8_t *pal) {
   return pal[0] != pal[8] && pal[0] != pal[1];
 }
 
+bool synced_theme_valid(const SyncedTheme *theme) {
+  return (theme->kind > SYNC_THEME_NONE && theme->kind <= THEME_COUNT) ||
+         (theme->kind == SYNC_THEME_CUSTOM && palette_valid(theme->colors));
+}
+
+bool synced_theme_from_packet(SyncedTheme *out, int index, const uint8_t *colors) {
+  SyncedTheme theme = {0};
+  if (index >= 0 && index < THEME_COUNT) {
+    theme.kind = index + 1;
+  } else if (index == -1 && colors && palette_valid(colors)) {
+    theme.kind = SYNC_THEME_CUSTOM;
+    memcpy(theme.colors, colors, sizeof theme.colors);
+  } else {
+    return false;
+  }
+  *out = theme;
+  return true;
+}
+
 bool settings_valid(const Settings *s) {
   uint8_t pages[PAGES];
   int n = positions(s->order, pages);
