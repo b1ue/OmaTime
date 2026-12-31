@@ -12,15 +12,17 @@ enum {
   HORIZON_V3_KEY,
   RIDGE_STYLE_KEY,
   COMPLICATIONS_KEY,
-  SHARE_HEALTH_KEY
+  SHARE_HEALTH_KEY,
+  SYNC_THEME_KEY
 };
 static Window *window;
 static Layer *display;
 static AppTimer *home_timer, *lock_timer, *animation, *ridge_timer;
-static Face face = {.prefs = DEFAULT_PREFS, .rain = -1, .synced = -1,
+static Face face = {.prefs = DEFAULT_PREFS, .rain = -1,
                     .complications = DEFAULT_COMPLICATIONS, .comp_health = EMPTY_COMP_HEALTH};
 static time_t requested;
 static bool share_health;
+static bool theme_write_pending;
 
 static void animate(void *unused) {
   animation = NULL;
@@ -309,9 +311,11 @@ static void inbox(DictionaryIterator *it, void *ctx) {
     if (changed)
       motion();
     if (!s.follow) {
-      face.synced = -1;
+      memset(&face.synced_theme, 0, sizeof face.synced_theme);
+      theme_write_pending = false;
+      if (persist_exists(SYNC_THEME_KEY))
+        persist_delete(SYNC_THEME_KEY);
       face.sync_at = 0;
-      face.has_sync_palette = false;
       face.phone_charging = false;
       memset(face.sync_note, 0, sizeof face.sync_note);
       memset(face.oma, 0, sizeof face.oma);
@@ -363,7 +367,6 @@ static void inbox(DictionaryIterator *it, void *ctx) {
   }
   if (s.follow && dict_find(it, MESSAGE_KEY_SyncAt)) {
     face.sync_at = GET(SyncAt, 0);
-    face.synced = GET(SyncTheme, -1);
     if (face.sync_at > 0) {
       receive_metric(it,MESSAGE_KEY_PhonePower,MESSAGE_KEY_PhoneAt,&face.phone,&face.phone_at,face.sync_at);
       receive_metric(it,MESSAGE_KEY_Storage,MESSAGE_KEY_StorageAt,&face.storage,&face.storage_at,face.sync_at);
@@ -371,20 +374,23 @@ static void inbox(DictionaryIterator *it, void *ctx) {
       receive_metric(it,MESSAGE_KEY_Ram,MESSAGE_KEY_RamAt,&face.ram,&face.ram_at,face.sync_at);
       face.phone_charging = GET(PhoneCharging, 0) == 1;
       Tuple *pal = dict_find(it, MESSAGE_KEY_SyncPalette);
-      if (pal && pal->type == TUPLE_BYTE_ARRAY && pal->length == PALETTE_BYTES &&
-          palette_valid(pal->value->data)) {
-        memcpy(face.sync_palette, pal->value->data, PALETTE_BYTES);
-        face.has_sync_palette = true;
-      } else if (face.synced >= 0) {
-        face.has_sync_palette = false;
+      const uint8_t *colors = pal && pal->type == TUPLE_BYTE_ARRAY && pal->length == PALETTE_BYTES
+          ? pal->value->data : NULL;
+      SyncedTheme theme;
+      if (synced_theme_from_packet(&theme, GET(SyncTheme, -1), colors) &&
+          memcmp(&face.synced_theme, &theme, sizeof theme) != 0) {
+        face.synced_theme = theme;
+        theme_write_pending = true;
       }
+      if (theme_write_pending)
+        theme_write_pending = persist_write_data(SYNC_THEME_KEY, &face.synced_theme,
+                                                sizeof face.synced_theme) != sizeof face.synced_theme;
       Tuple *snote = dict_find(it, MESSAGE_KEY_SyncNote);
       if (snote && snote->type == TUPLE_CSTRING && snote->length <= sizeof face.sync_note) {
         memset(face.sync_note, 0, sizeof face.sync_note);
         memcpy(face.sync_note, snote->value->cstring, snote->length);
       }
     } else {
-      face.has_sync_palette = false;
       face.phone_charging = false;
       memset(face.sync_note, 0, sizeof face.sync_note);
       face.cpu_at=face.ram_at=face.storage_at=face.phone_at=0;
@@ -472,6 +478,10 @@ static void init(void) {
     if (settings_import_legacy(&s, previous, bytes))
       face.prefs = s;
   }
+  SyncedTheme theme;
+  if (face.prefs.follow && persist_read_data(SYNC_THEME_KEY, &theme, sizeof theme) == sizeof theme &&
+      synced_theme_valid(&theme))
+    face.synced_theme = theme;
   share_health = face.prefs.follow && persist_exists(SHARE_HEALTH_KEY) &&
                  persist_read_bool(SHARE_HEALTH_KEY);
   uint8_t slots[COMP_SLOTS];

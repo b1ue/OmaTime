@@ -132,7 +132,7 @@ function create(get, send, timer, cancel, now, post) {
         }
         var themeText = msg.SyncTheme >= 0 ? themes[msg.SyncTheme]
             : msg.SyncPalette ? String(reply.theme || 'custom') + ' (live palette)'
-            : 'manual theme';
+            : 'theme unavailable';
         status = 'Connected • ' + themeText;
         if (reply.helper_version) {
           var source = reply.cpu_source === 'visible-process' ? 'visible-process CPU' : 'proc-stat CPU';

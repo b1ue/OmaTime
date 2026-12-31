@@ -70,6 +70,12 @@ typedef struct {
 } ComplicationHealth;
 #define EMPTY_COMP_HEALTH {-1, -1, -1}
 enum { NATIVE_COUNT = 5, OMA_COUNT = 4, PALETTE_BYTES = 10, NATIVE_LABEL = 9, NATIVE_VALUE = 23 };
+// Persisted format. Built-in themes use their index plus one.
+enum { SYNC_THEME_NONE = 0, SYNC_THEME_CUSTOM = THEME_COUNT + 1 };
+typedef struct {
+  uint8_t kind;
+  uint8_t colors[PALETTE_BYTES];
+} SyncedTheme;
 typedef struct {
   int32_t until;
   char label[NATIVE_LABEL], value[NATIVE_VALUE];
@@ -94,14 +100,14 @@ typedef struct {
   Horizon ridge;
   LayeredHorizon layers;
   uint8_t ridge_style;
-  uint8_t sync_palette[PALETTE_BYTES];
-  bool has_sync_palette, phone_charging;
+  SyncedTheme synced_theme;
+  bool phone_charging;
   char sync_note[33];
   int page, weekday, day, hour, minute, battery, steps, status;
   bool connected, charging, format24, ridge_notice;
   int32_t now;
   int event_hour, event_min;
-  int frame, rain, phone, storage, ram, cpu, heap, synced;
+  int frame, rain, phone, storage, ram, cpu, heap;
   int32_t sync_at, cpu_at, ram_at, storage_at, phone_at;
 } Face;
 
@@ -112,6 +118,8 @@ int phase_degrees(int32_t utc);
 bool horizon_valid(const uint8_t *track);
 bool layered_horizon_valid(const uint8_t *track);
 bool palette_valid(const uint8_t *pal);
+bool synced_theme_valid(const SyncedTheme *theme);
+bool synced_theme_from_packet(SyncedTheme *out, int index, const uint8_t *colors);
 bool settings_valid(const Settings *s);
 bool settings_import_legacy(Settings *dst, const uint8_t *data, int length);
 void pulse_summarize(const uint8_t *minute_bpm, PulseBox *out);

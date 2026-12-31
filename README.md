@@ -8,6 +8,8 @@ An independent Omarchy-inspired Pebble Time 2 watch face by b1ue. Targets Emery'
 
 ## 0.4.3 preview
 
+With **Follow Omalauncher** on, the watch remembers the last synced palette when you return from a watch app or lose connection to the phone. It applies new colors when the bridge sends a valid theme. Turn **Follow Omalauncher** off to go back to the theme selected in Pebble settings. Live readings still expire on their own schedules.
+
 Enable **Complications** and **Follow Omalauncher** in OmaTime settings. Any of the three rows can show a fixed reading or rotate through all Omalauncher readings or one category. Rotation skips missing and expired values and advances on page entry and once per minute while the page stays open.
 
 | Rotation | Readings |

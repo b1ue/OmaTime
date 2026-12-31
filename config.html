@@ -32,7 +32,7 @@ button:disabled{opacity:.55}
 <h2>01 / Display</h2>
 <label>Theme <select id="Theme"><option value="0">Tokyo Night</option><option value="1">Gruvbox</option><option value="2">Hackerman</option><option value="3">Retro 82</option><option value="4">Catppuccin</option><option value="5">Vantablack</option><option value="6">Säule</option><option value="7">Everforest</option><option value="8">Dot Matrix</option><option value="9">IBM ANSI</option><option value="10">Nord</option><option value="11">Kanagawa</option><option value="12">Rosé Pine Dawn</option><option value="13">Ristretto</option><option value="14">Jade Horse</option><option value="15">Miasma</option></select></label>
 <label>Follow Omalauncher <input id="AutoTheme" type="checkbox"></label>
-<p>Start the bridge in OmaTime Companion and allow Local Network in Pebble. The selected theme above is the fallback.</p>
+<p>Start the bridge in OmaTime Companion and allow Local Network in Pebble. The watch keeps its last synced theme when you leave OmaTime or the phone disconnects. It uses the selected theme above before its first sync or when Follow Omalauncher is off.</p>
 <label>Bridge pairing token <input id="BridgeToken" type="password" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="pairing-help"></label>
 <p id="pairing-help">In OmaTime Companion, tap <b>Show Pairing Token</b>. Enter the token here once and save. Leave this field blank to keep a saved token.</p>
 <div id="ForgetTokenRow" hidden><label>Forget pairing token <input id="ForgetToken" type="checkbox"></label></div>
