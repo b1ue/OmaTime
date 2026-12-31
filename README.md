@@ -1,10 +1,28 @@
-# OmaTime • 0.4.2
+# OmaTime • 0.4.3
 
 An independent Omarchy-inspired Pebble Time 2 watch face by b1ue. Targets Emery's rectangular 200 × 228, 64-color display. Includes C watch code, PebbleKit JS, a bundled settings page, and optional Omalauncher integration with a Python helper and companion widget. No separate companion app, account or API key is needed for personal use.
 
 ![Seven workspaces with example data](previews/theme-0.png)
 
 [Latest GitHub release and downloads](https://github.com/b1ue/OmaTime/releases/latest) · [Omalauncher setup](omalauncher/README.md) · [Pebble Store assets](store-assets/) · [0.4.0 release](https://github.com/b1ue/OmaTime/releases/tag/v0.4.0) · [Earlier archives](https://github.com/b1ue/OmaTime/tree/44a57ef0a4d58c1ae579a92c09450f4b95334ff0)
+
+## 0.4.3 Complication rotation and theme retention
+
+With **Follow Omalauncher** on, the watch remembers the last synced palette when you return from a watch app or lose connection to the phone. It applies new colors when the bridge sends a valid theme. Turn **Follow Omalauncher** off to go back to the theme selected in Pebble settings. Live readings still expire on their own schedules.
+
+Enable **Complications** and **Follow Omalauncher** in OmaTime settings. Any of the three rows can show a fixed reading or rotate through all Omalauncher readings or one category. Rotation skips missing and expired values and advances on page entry and once per minute while the page stays open.
+
+| Rotation | Readings |
+| --- | --- |
+| Power | Phone battery level, temperature, voltage, signed watts, time to full, cycles, health, charging source |
+| Connectivity and system | Wi-Fi radio, carrier and signal, transfer rates and totals, mobile data, uptime, Android storage and memory, Linux CPU, RAM and disk |
+| Activity and environment | Phone steps, light, pressure and pressure trend, barometric altitude, temperature, humidity, magnetic heading |
+| Calendar and audio | Next event and alarm, countdowns, remaining timed events today, media title and artist, album, progress, volume, AirPods batteries and listening mode |
+| Focus and work | Pending notification count, Do Not Disturb, ringer, battery saver, active coding agent count, custom status |
+
+Install the matching companion and restart the bridge to try the new Android readings. Some readings depend on permissions, hardware or a visible companion page. Pressure change needs several minutes of samples. Notification data is a count only. Phone steps and Pebble Health steps are separate readings.
+
+Native favorites keep their last usable reading through temporary provider failures until its original expiry. OmaTime requests recovery when you open Complications or reconnect, and checks again once a minute with Complications open. The watch displays `WAIT`, `ALLOW`, `STALE`, `OFFLINE`, `NOT SET`, `NO DATA` or `NO SOURCE` when it has no usable favorite. Pairing, weather and Omalauncher are optional for native favorites.
 
 ## 0.4.2
 
@@ -49,7 +67,7 @@ OmaTime now consumes the user's existing Pebble plugin complications, rather tha
 
 The phone-side code subscribes to `preferences/complications` and only the chosen provider category/item/property combinations when Complications is enabled. Same-source favorites share a subscription. Changes to the favorite list update the rows automatically. The selected instance position comes from the preference, and for stock quotes OmaTime retains the first resolved stable ticker ID until settings or preferences are refreshed, so a failed quote for an earlier ticker cannot silently shift later values to the wrong ticker. If you change the underlying stock list without changing the preference, reopen the face or re-save settings to re-resolve the ticker positions.
 
-Rows accept short or long text, numeric values (with units), booleans and timestamps. Text is uppercase and limited to the terminal's available glyphs; long readings are shortened with an ellipsis and narrow glyphs used when necessary. Images and series without a text/numeric equivalent are not supported. Provider errors, denied permissions, expired values, disconnected phone and empty favorites display two dashes. Quotes are provider readings, not guaranteed real-time market data. OmaTime does not store or forward plugin readings beyond the paired watch; they are in memory only, and its native integration makes no additional direct internet requests. The provider owns network access and update cadence. For providers requiring read permissions, the phone may ask when you use that favorite. Health is declared as an optional permission for the existing health rows. The built-in rows and seven-page layout are unchanged.
+Rows accept short or long text, numeric values (with units), booleans and timestamps. Text is uppercase and limited to the terminal's available glyphs; long readings are shortened with an ellipsis and narrow glyphs used when necessary. Images and series without a text/numeric equivalent are not supported. See the 0.4.3 section for the current native favorite states. Quotes are provider readings, not guaranteed real-time market data. OmaTime does not store or forward plugin readings beyond the paired watch; they are in memory only, and its native integration makes no additional direct internet requests. The provider owns network access and update cadence. For providers requiring read permissions, the phone may ask when you use that favorite. Health is declared as an optional permission for the existing health rows. The built-in rows and seven-page layout are unchanged.
 
 Reference: [Pebble developer plugin guide](https://developer.repebble.com/guides/plugins/preview/#user-preferences) and [official Stocks plugin](https://github.com/coredevices/pebble-apps/tree/main/stocks).
 

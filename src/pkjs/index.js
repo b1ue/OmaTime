@@ -1,6 +1,7 @@
 var data = require('./data');
 var favorites = require('./favorites');
 var helper = require('./helper');
+var catalog = require('./catalog');
 var key = 'omatime-settings-v1';
 var defaults = {
   Theme: 0,
@@ -25,7 +26,7 @@ function settings(input) {
     var v = input && input[k],
         max = k === 'Theme' ? 15 :
         k === 'Home'        ? 6 :
-        /^Comp[123]$/.test(k) ? 24 :
+        /^Comp[123]$/.test(k) ? catalog.LAST :
         k === 'Delay'       ? 120 :
                               1;
     s[k] = typeof v === 'number' && v >= 0 && v <= max && v === Math.floor(v) ? v : defaults[k];
@@ -79,7 +80,7 @@ function send(msg) {
   queue.push({id: serial, msg: msg, tries: 0});
   pump();
 }
-function get(url, callback, limit, token) {
+function get(url, callback, limit, token, ids) {
   var ended = false;
   function finish(value) {
     if (ended) return;
@@ -106,6 +107,7 @@ function get(url, callback, limit, token) {
     };
     req.open('GET', url, true);
     if (token) req.setRequestHeader('Authorization', 'Bearer ' + token);
+    if (ids && ids.length) req.setRequestHeader('X-OmaTime-Catalog', ids.join(','));
     req.timeout = limit || 20000;
     req.send();
   } catch (e) {
@@ -134,9 +136,9 @@ function postBridge(url, body, limit, done) {
     finish();
   }
 }
-function getBridge(url, callback, limit) {
+function getBridge(url, callback, limit, ids) {
   if (!bridgeToken) return callback(null);
-  get(url, callback, limit, bridgeToken);
+  get(url, callback, limit, bridgeToken, ids);
 }
 function now() {
   return Math.floor(Date.now() / 1000);
@@ -253,6 +255,8 @@ Pebble.addEventListener('appmessage', function(e) {
   if (!e.payload) return;
   if (e.payload.Refresh || e.payload[10007]) update(false);
   // New keys are appended after the four native-favourite message keys.
+  var favorite = pickKey(e.payload, 'FavRefresh', 10060);
+  if (favorite === 1 || favorite === 2) nativeFavorites.wake(favorite === 2);
   var view = pickKey(e.payload, 'BridgeView', 10040);
   if (view === 0 || view === 1) helperLink.view(view);
   var power = pickKey(e.payload, 'WatchPower', 10053);

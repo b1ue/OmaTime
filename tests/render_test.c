@@ -203,13 +203,40 @@ static void native_checks(void) {
   assert(!differences(0,228));
   f.connected=false;
   draw_face(&pixels[0][0],208,&f);
-  assert(differences(153,167)>0 && !differences(130,144));
+  assert(differences(153,167)>0 && differences(130,144)>0);
   puts("Native readings: stock glyphs, long-value fit, expiry and disconnect passed.");
+}
+static void catalog_checks(void) {
+  Face f = {.now = 1000};
+  uint8_t packet[CATALOG_RECORD_BYTES * 2] = {
+    25, 0x4c, 0x04, 0, 0, 'B','A','T',' ','T','E','M','P', '3','0','*','C',
+    [CATALOG_RECORD_BYTES] = 27, 0x4c, 0x04, 0, 0, 'W',0,0,0,0,0,0,0, '1',' ','W'
+  };
+  catalog_receive(&f, packet, sizeof packet);
+  assert(!strcmp(f.catalog[0].label, "BAT TEMP"));
+  assert(!strcmp(f.catalog[0].value, "30*C"));
+  assert(catalog_pick(&f, COMP_ROTATE_POWER, 0) == 25);
+  assert(catalog_pick(&f, COMP_ROTATE_POWER, 1) == 27);
+  assert(catalog_pick(&f, COMP_ROTATE_SYSTEM, 0) == -1);
+  f.rotation_step++;
+  assert(catalog_pick(&f, COMP_ROTATE_POWER, 0) == 27);
+  f.phone = 30;
+  f.phone_at = f.now;
+  assert(catalog_pick(&f, COMP_ROTATE_POWER, 2) == COMP_PHONE);
+  f.now = 1100;
+  assert(catalog_pick(&f, COMP_ROTATE_ALL, 0) == COMP_PHONE);
+  f.now = 1155;
+  assert(catalog_pick(&f, COMP_ROTATE_ALL, 0) == -1);
+  packet[5] = '\n';
+  catalog_receive(&f, packet, sizeof packet);
+  assert(!strcmp(f.catalog[0].label, "BAT TEMP"));
+  catalog_receive(&f, packet, sizeof packet - 1);
+  assert(f.catalog[0].until == 1100);
 }
 static void bridge_checks(void) {
   Face f = {.prefs=DEFAULT_PREFS,.page=SYSTEM,.hour=12,.minute=30,.battery=87,
             .format24=true,.connected=true,.now=1797712920,
-            .phone=82,.cpu=42,.ram=61,.storage=20,.synced=0};
+            .phone=82,.cpu=42,.ram=61,.storage=20};
   f.prefs.follow=1;
   f.prefs.order=1234567;
   f.sync_at=f.cpu_at=f.ram_at=f.storage_at=f.phone_at=f.now-1;
@@ -239,7 +266,7 @@ static void bridge_checks(void) {
 static void omalauncher_v4_checks(void) {
   Face f = {.prefs=DEFAULT_PREFS,.page=SCOUT,.hour=12,.minute=30,.battery=87,
             .format24=true,.connected=true,.now=1797712920,
-            .phone=82,.cpu=42,.ram=61,.storage=20,.synced=-1};
+            .phone=82,.cpu=42,.ram=61,.storage=20};
   f.prefs.follow=1;
   f.prefs.order=1234567;
   f.sync_at=f.cpu_at=f.ram_at=f.storage_at=f.phone_at=f.now-1;
@@ -249,11 +276,21 @@ static void omalauncher_v4_checks(void) {
   assert(palette_valid(custom));
   uint8_t bad_pal[PALETTE_BYTES]={0xc0,0xc0,0xf3,0xf8,0xfc,0xcf,0xd5,0xc4,0xff,0xdc};
   assert(!palette_valid(bad_pal));
+  for (int theme = 0; theme < THEME_COUNT; theme++) {
+    f.prefs.theme = theme;
+    draw_face(&pixels[0][0],208,&f);
+    memcpy(comparison,pixels,sizeof comparison);
+    f.prefs.theme = (theme + 1) % THEME_COUNT;
+    assert(synced_theme_from_packet(&f.synced_theme, theme, NULL));
+    draw_face(&pixels[0][0],208,&f);
+    assert(!differences(0,228));
+    assert(f.prefs.theme == (theme + 1) % THEME_COUNT);
+    f.synced_theme.kind = SYNC_THEME_NONE;
+  }
   f.prefs.theme=THEME_DOT_MATRIX;
   draw_face(&pixels[0][0],208,&f);
   memcpy(comparison,pixels,sizeof comparison);
-  memcpy(f.sync_palette,custom,PALETTE_BYTES);
-  f.has_sync_palette=true;
+  assert(synced_theme_from_packet(&f.synced_theme, -1, custom));
   draw_face(&pixels[0][0],208,&f);
   assert(differences(0,228)>500);
 
@@ -286,10 +323,47 @@ static void omalauncher_v4_checks(void) {
   assert(differences(153,167)>20 && !differences(130,144) && !differences(176,190));
   puts("Omalauncher 0.4.0: dynamic palette, live Scout note, charging color and Oma slots passed.");
 }
+static void synced_theme_checks(void) {
+  Face f = {.prefs=DEFAULT_PREFS,.page=SYSTEM,.hour=12,.minute=30,.battery=87,
+            .format24=true,.connected=true,.now=1797712920,.phone=82};
+  f.prefs.follow = 1;
+  f.sync_at = f.phone_at = f.now - 1;
+  assert(!synced_theme_valid(&f.synced_theme));
+  assert(synced_theme_from_packet(&f.synced_theme, THEME_ROSE, NULL));
+  draw_face(&pixels[0][0],208,&f);
+  memcpy(comparison,pixels,sizeof comparison);
+  f.sync_at = 0; // Initial paint after relaunch, before the helper replies.
+  draw_face(&pixels[0][0],208,&f);
+  assert(!differences(0,27) && differences(128,144)>20);
+  f.connected = false;
+  draw_face(&pixels[0][0],208,&f);
+  assert(!differences(0,27));
+
+  const uint8_t custom[PALETTE_BYTES] = {0xc3,0xee,0xf3,0xf8,0xfc,0xcf,0xd5,0xc4,0xff,0xdc};
+  assert(synced_theme_from_packet(&f.synced_theme, -1, custom));
+  const uint8_t invalid[PALETTE_BYTES] = {0};
+  assert(!synced_theme_from_packet(&f.synced_theme, -1, invalid));
+  assert(!synced_theme_from_packet(&f.synced_theme, -1, NULL));
+  assert(!synced_theme_from_packet(&f.synced_theme, THEME_COUNT, custom));
+  assert(synced_theme_valid(&f.synced_theme));
+  draw_face(&pixels[0][0],208,&f);
+  assert(pixels[0][0] == custom[0]);
+  f.prefs.follow = 0;
+  draw_face(&pixels[0][0],208,&f);
+  assert(pixels[0][0] == 0xc0);
+  f.prefs.follow = 1;
+  f.synced_theme.colors[0] = 0; // Invalid custom colors in a saved record.
+  assert(!synced_theme_valid(&f.synced_theme));
+  draw_face(&pixels[0][0],208,&f);
+  assert(pixels[0][0] == 0xc0);
+  puts("Synced theme: offline rendering, invalid packets, opt-out and metric expiry passed.");
+}
 int main(void) {
   omalauncher_v4_checks();
+  synced_theme_checks();
   bridge_checks();
   native_checks();
+  catalog_checks();
   complication_checks();
   model_checks();
   ridge_checks();
@@ -371,7 +445,6 @@ int main(void) {
           f.prefs.follow = hour % 2;
           f.sync_at = f.now - 1;
           f.cpu_at = f.ram_at = f.storage_at = f.phone_at = f.now - 1;
-          f.synced = -1;
           f.phone = 87;
           f.ram = 56;
           for (int i = 0; i < 66; i++)

@@ -1,5 +1,6 @@
 // Read-only + watch-telemetry OmaTime loopback bridge. Fast only when metrics/slots are visible.
 var favorites = require('./favorites');
+var catalog = require('./catalog');
 var URL = 'http://127.0.0.1:17421/omatime/v1';
 var WATCH_URL = 'http://127.0.0.1:17421/omatime/v1/watch';
 var OMA_FIRST = 21, OMA_COUNT = 4;
@@ -34,7 +35,9 @@ function cleanNote(text) {
 }
 function selectedOma(p) {
   if (!p || String(p.Order || '').indexOf('7') < 0) return [];
-  var ids = [];
+  var ids = [p.Comp1,p.Comp2,p.Comp3].some(function(choice) {
+    return choice === catalog.ALL || choice === catalog.DAY;
+  }) ? [0,1,2] : [];
   ['Comp1','Comp2','Comp3'].forEach(function(k) {
     var idx = p[k] - OMA_FIRST;
     if (idx >= 0 && idx < OMA_COUNT && ids.indexOf(idx) < 0) ids.push(idx);
@@ -45,7 +48,7 @@ function usesMetrics(p, page) {
   if (page === 4) return true;
   if (page !== 6) return false;
   return [p.Comp1,p.Comp2,p.Comp3].some(function(n){
-    return (n >= 12 && n <= 15) || (n >= OMA_FIRST && n < OMA_FIRST + OMA_COUNT);
+    return (n >= 12 && n <= 15) || (n >= OMA_FIRST && n <= catalog.LAST);
   });
 }
 function packet(reply, now) {
@@ -94,6 +97,7 @@ function slotPackets(reply, now, wanted) {
 }
 function create(get, send, timer, cancel, now, post) {
   var generation = 0, pending = null, busy = false, enabled = false, fast = false;
+  var wantedCatalog = [], sentCatalog = {};
   var failures = 0, status = 'Off', ready = false, wantedSlots = [];
   var lastLoc = null, lastLocAt = 0, waitingForLocation = null, retriedLocation = false;
   var lastWatchPost = 0, lastWatchPage = -1;
@@ -115,6 +119,8 @@ function create(get, send, timer, cancel, now, post) {
         var msg = packet(reply, t);
         send(msg);
         slotPackets(reply, t, wantedSlots).forEach(send);
+        if (wantedCatalog.length && Array.isArray(reply.catalog))
+          catalog.publish(send, reply, wantedCatalog, t, sentCatalog);
         var fix = reply.location;
         if (fix && typeof fix.lat === 'number' && Math.abs(fix.lat) <= 90 &&
             typeof fix.lon === 'number' && Math.abs(fix.lon) <= 180 &&
@@ -126,7 +132,7 @@ function create(get, send, timer, cancel, now, post) {
         }
         var themeText = msg.SyncTheme >= 0 ? themes[msg.SyncTheme]
             : msg.SyncPalette ? String(reply.theme || 'custom') + ' (live palette)'
-            : 'manual theme';
+            : 'theme unavailable';
         status = 'Connected • ' + themeText;
         if (reply.helper_version) {
           var source = reply.cpu_source === 'visible-process' ? 'visible-process CPU' : 'proc-stat CPU';
@@ -155,7 +161,7 @@ function create(get, send, timer, cancel, now, post) {
       }
       waitingForLocation = null;
       if (onLocation) onLocation(fixForWeather);
-    }, 3500);
+    }, 3500, wantedCatalog);
   }
   function reset(prefs, paired) {
     generation++; clear(); busy = false; failures = 0; ready = false;
@@ -171,6 +177,8 @@ function create(get, send, timer, cancel, now, post) {
     }
     fast = usesMetrics(prefs, prefs.Home);
     wantedSlots = selectedOma(prefs);
+    wantedCatalog = catalog.selected(prefs);
+    sentCatalog = {};
     status = enabled ? 'Checking Omalauncher' : prefs.AutoTheme ? 'Enter the pairing token to connect' : 'Off';
     if (enabled) poll();
     else lastLoc = null;
