@@ -96,5 +96,10 @@ jobs:
               if json.loads(installer.read("appinfo.json"))["versionLabel"] != sys.argv[2]:
                   sys.exit("Release tag and installer versions differ")
           PY
-          gh release create "$GITHUB_REF_NAME" --verify-tag --notes-from-tag \
+          # This job has no checkout. The ref points to an annotated tag or a commit.
+          ref="repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME"
+          object_url=$(gh api "$ref" --jq '.object.url')
+          gh api "$object_url" --jq '.message' > notes.md
+          test -s notes.md
+          gh release create "$GITHUB_REF_NAME" --verify-tag --notes-file notes.md \
             --title "OmaTime $version" "${files[@]}"
