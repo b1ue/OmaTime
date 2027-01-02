@@ -49,7 +49,7 @@ function pairingToken(value) {
   var token = value.trim();
   return token === '' || /^[A-Za-z0-9_-]{32}$/.test(token) ? token : null;
 }
-var prefs = settings(null), serial = 0, busy = false, last = 0, sending = false, queue = [];
+var prefs = settings(null), serial = 0, busy = false, last = 0;
 var bridgeToken = '';
 try {
   var saved = JSON.parse(localStorage.getItem(key));
@@ -57,29 +57,8 @@ try {
   bridgeToken = pairingToken(saved && saved.bridgeToken) || '';
 } catch (e) {
 }
-function pump() {
-  if (sending || !queue.length) return;
-  sending = true;
-  var job = queue.shift();
-  function done() {
-    sending = false;
-    pump();
-  }
-  function fail() {
-    if (job.id !== serial || ++job.tries > 3) return done();
-    queue.unshift(job);
-    setTimeout(done, job.tries * 1200);
-  }
-  try {
-    Pebble.sendAppMessage(job.msg, done, fail);
-  } catch (e) {
-    fail();
-  }
-}
-function send(msg) {
-  queue.push({id: serial, msg: msg, tries: 0});
-  pump();
-}
+var outbox = require('./outbox').create(Pebble, setTimeout, clearTimeout, now);
+var send = outbox.send;
 function get(url, callback, limit, token, ids) {
   var ended = false;
   function finish(value) {
@@ -243,6 +222,7 @@ function update(force) {
 var helperLink = helper.create(getBridge, send, setTimeout, clearTimeout, now, postBridge);
 var nativeFavorites = favorites.create(Pebble, send);
 Pebble.addEventListener('ready', function() {
+  outbox.reset();
   send(prefs);
   nativeFavorites.start(prefs);
   helperLink.reset(prefs, !!bridgeToken);
@@ -253,12 +233,22 @@ function pickKey(payload, name, num) {
 }
 Pebble.addEventListener('appmessage', function(e) {
   if (!e.payload) return;
-  if (e.payload.Refresh || e.payload[10007]) update(false);
-  // New keys are appended after the four native-favourite message keys.
-  var favorite = pickKey(e.payload, 'FavRefresh', 10060);
-  if (favorite === 1 || favorite === 2) nativeFavorites.wake(favorite === 2);
   var view = pickKey(e.payload, 'BridgeView', 10040);
-  if (view === 0 || view === 1) helperLink.view(view);
+  if (pickKey(e.payload, 'Reconnect', 10062) === 1) {
+    var pending = outbox.reset();
+    var interrupted = busy || pending.weather || pending.grid || pending.ridge || pending.status;
+    serial++;
+    busy = false;
+    if (pending.settings) send(prefs);
+    helperLink.reconnect(view);
+    nativeFavorites.wake(true);
+    update(interrupted);
+  } else {
+    if (e.payload.Refresh || e.payload[10007]) update(false);
+    var favorite = pickKey(e.payload, 'FavRefresh', 10060);
+    if (favorite === 1 || favorite === 2) nativeFavorites.wake(favorite === 2);
+    if (view === 0 || view === 1) helperLink.view(view);
+  }
   var power = pickKey(e.payload, 'WatchPower', 10053);
   if (typeof power === 'number') {
     var report = {battery: power, connected: true};
@@ -291,7 +281,7 @@ Pebble.addEventListener('configmessage', function(e) {
     prefs = next;
     bridgeToken = nextToken;
     serial++;
-    queue = [];
+    outbox.reset();
     busy = false;
     send(prefs);
     nativeFavorites.start(prefs);

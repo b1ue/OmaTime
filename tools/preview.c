@@ -10,6 +10,25 @@ static const int16_t terrain[91] = {
     263, 269, 276, 275, 265, 263, 259, 256, 261, 261, 267, 273, 265, 265, 274, 275, 269, 266, 262,
     259, 258, 262, 270, 272, 262, 273, 263, 286, 278, 273, 277, 275, 262, 261, 266, 275, 268, 275,
     272, 271, 281, 278, 279, 276, 272, 258, 266, 267, 276, 278, 277, 271, 270};
+// Synthetic Omalauncher readings in catalog ID order, for host previews only.
+static const NativeReading samples[] = {
+    {0, "BAT TEMP", "31.2*C"}, {0, "BAT VOLT", "4.02 V"}, {0, "BAT WATT", "+5.4 W"},
+    {0, "FULL IN", "42M"}, {0, "CYCLES", "136"}, {0, "HEALTH", "GOOD"}, {0, "PLUG", "USB"},
+    {0, "WI-FI", "ON"}, {0, "CELL", "3/4"}, {0, "NET RX/S", "540 KB/S"},
+    {0, "NET TX/S", "26 KB/S"}, {0, "NET RX", "1.2 GB"}, {0, "NET TX", "312 MB"},
+    {0, "MOBILE", "460 MB"}, {0, "UPTIME", "8H 04M"}, {0, "ANDROID", "63% USED"},
+    {0, "AND RAM", "54% USED"}, {0, "PH STEPS", "5461"}, {0, "LIGHT", "325 LUX"},
+    {0, "BARO", "982.3 HPA"}, {0, "BARO ALT", "261 M"}, {0, "AIR TEMP", "22.1*C"},
+    {0, "HUMIDITY", "53%"}, {0, "MAG HEAD", "284*"}, {0, "BARO CHG", "+0.3 HPA/10M"},
+    {0, "EVENT IN", "16H 18M"}, {0, "EVENTS", "0 TODAY"}, {0, "ALARM IN", "14H 48M"},
+    {0, "ARTIST", "DAFT PUNK"}, {0, "TRACK", "1:07 / 7:09"}, {0, "VOLUME", "40%"},
+    {0, "LEFT BUD", "82%"}, {0, "RGT BUD", "85%"}, {0, "POD CASE", "60%"},
+    {0, "POD MODE", "ANC"}, {0, "HEADSET", "91%"}, {0, "ALBUM", "HOMEWORK"},
+    {0, "INBOX", "3 PENDING"}, {0, "DND", "OFF"}, {0, "RINGER", "VIBRATE"},
+    {0, "SAVER", "OFF"}, {0, "AGENTS", "2 ACTIVE"}, {0, "BUILD", "TESTS PASSED"}
+};
+_Static_assert(sizeof samples / sizeof samples[0] == CATALOG_COUNT, "Missing catalog samples");
+
 int main(int argc, char **argv) {
   Face f = {.prefs = DEFAULT_PREFS,
             .complications = DEFAULT_COMPLICATIONS,
@@ -41,12 +60,25 @@ int main(int argc, char **argv) {
   f.oma[2]=(NativeReading){.until=2147483647,.label="ALARM",.value="07:30"};
   f.oma[3]=(NativeReading){.until=2147483647,.label="AGENTS",.value="AGY+CODEX"};
   if (argc > 6) {
-    for (int i = 0; i < COMP_SLOTS; i++) f.complications[i] = atoi(argv[4+i]);
-    if (!complications_valid(f.complications)) return 1;
+    for (int i = 0; i < COMP_SLOTS; i++) {
+      char *end;
+      long id = strtol(argv[4+i], &end, 10);
+      if (end == argv[4+i] || *end || id < 0 || id >= COMP_COUNT) return 1;
+      f.complications[i] = id;
+    }
+    if (argc > 7) {
+      char *end;
+      long step = strtol(argv[7], &end, 10);
+      if (end == argv[7] || *end || step < 0 || step > UINT16_MAX) return 1;
+      f.rotation_step = step;
+    }
   }
   f.prefs.follow = 1;
-  f.synced = -1;
   f.now = 1797712920;
+  for (int i = 0; i < CATALOG_COUNT; i++) {
+    f.catalog[i] = samples[i];
+    f.catalog[i].until = f.now + 300;
+  }
   f.rain = 20;
   f.topo.at = f.ridge.at = f.wx.at = f.sync_at = f.now - 60;
   f.wx.rise = f.now - 32000;

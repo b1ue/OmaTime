@@ -97,7 +97,7 @@ function slotPackets(reply, now, wanted) {
 }
 function create(get, send, timer, cancel, now, post) {
   var generation = 0, pending = null, busy = false, enabled = false, fast = false;
-  var wantedCatalog = [], sentCatalog = {};
+  var wantedCatalog = [];
   var failures = 0, status = 'Off', ready = false, wantedSlots = [];
   var lastLoc = null, lastLocAt = 0, waitingForLocation = null, retriedLocation = false;
   var lastWatchPost = 0, lastWatchPage = -1;
@@ -118,9 +118,11 @@ function create(get, send, timer, cancel, now, post) {
         var t = now();
         var msg = packet(reply, t);
         send(msg);
-        slotPackets(reply, t, wantedSlots).forEach(send);
+        // Renew a still-identical reading before the next expected poll.
+        var publish = function(row) { send(row, fast ? 20 : 65); };
+        slotPackets(reply, t, wantedSlots).forEach(publish);
         if (wantedCatalog.length && Array.isArray(reply.catalog))
-          catalog.publish(send, reply, wantedCatalog, t, sentCatalog);
+          catalog.publish(publish, reply, wantedCatalog, t);
         var fix = reply.location;
         if (fix && typeof fix.lat === 'number' && Math.abs(fix.lat) <= 90 &&
             typeof fix.lon === 'number' && Math.abs(fix.lon) <= 180 &&
@@ -178,10 +180,21 @@ function create(get, send, timer, cancel, now, post) {
     fast = usesMetrics(prefs, prefs.Home);
     wantedSlots = selectedOma(prefs);
     wantedCatalog = catalog.selected(prefs);
-    sentCatalog = {};
     status = enabled ? 'Checking Omalauncher' : prefs.AutoTheme ? 'Enter the pairing token to connect' : 'Off';
     if (enabled) poll();
     else lastLoc = null;
+  }
+  function reconnect(value) {
+    if (!enabled) return;
+    // Ignore a pre-disconnect GET even if it completes after this fresh poll.
+    generation++;
+    busy = false;
+    failures = 0;
+    lastWatchPage = -1;
+    waitingForLocation = null;
+    lastLoc = null;
+    if (value === 0 || value === 1) fast = value === 1;
+    poll();
   }
   function view(value) {
     var next = value === 1;
@@ -233,6 +246,7 @@ function create(get, send, timer, cancel, now, post) {
   return {
     reset: reset,
     view: view,
+    reconnect: reconnect,
     reportWatch: reportWatch,
     location: location,
     findLocation: findLocation,

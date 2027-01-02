@@ -206,6 +206,12 @@ static void native_checks(void) {
   assert(differences(153,167)>0 && differences(130,144)>0);
   puts("Native readings: stock glyphs, long-value fit, expiry and disconnect passed.");
 }
+static void expect_rows(const Face *f, int first, int second, int third) {
+  uint8_t rows[COMP_SLOTS];
+  resolve_complications(f, rows);
+  assert(rows[0] == first && rows[1] == second && rows[2] == third);
+}
+
 static void catalog_checks(void) {
   Face f = {.now = 1000};
   uint8_t packet[CATALOG_RECORD_BYTES * 2] = {
@@ -215,23 +221,47 @@ static void catalog_checks(void) {
   catalog_receive(&f, packet, sizeof packet);
   assert(!strcmp(f.catalog[0].label, "BAT TEMP"));
   assert(!strcmp(f.catalog[0].value, "30*C"));
-  assert(catalog_pick(&f, COMP_ROTATE_POWER, 0) == 25);
-  assert(catalog_pick(&f, COMP_ROTATE_POWER, 1) == 27);
-  assert(catalog_pick(&f, COMP_ROTATE_SYSTEM, 0) == -1);
+  f.complications[0] = f.complications[1] = COMP_ROTATE_POWER;
+  f.complications[2] = COMP_ROTATE_SYSTEM;
+  expect_rows(&f, 25, 27, COMP_ROTATE_SYSTEM);
   f.rotation_step++;
-  assert(catalog_pick(&f, COMP_ROTATE_POWER, 0) == 27);
+  expect_rows(&f, 27, 25, COMP_ROTATE_SYSTEM);
   f.phone = 30;
   f.phone_at = f.now;
-  assert(catalog_pick(&f, COMP_ROTATE_POWER, 2) == COMP_PHONE);
+  f.complications[2] = COMP_ROTATE_POWER;
+  expect_rows(&f, 25, 27, COMP_PHONE);
+
+  // A fixed reading in the last row still takes precedence. Two rows with
+  // the same rotation alternate even when separated by the fixed row.
+  f.complications[2] = COMP_PHONE;
+  expect_rows(&f, 27, 25, COMP_PHONE);
+  f.complications[1] = COMP_PHONE;
+  f.complications[2] = COMP_ROTATE_POWER;
+  expect_rows(&f, 27, COMP_PHONE, 25);
+  f.rotation_step++;
+  expect_rows(&f, 25, COMP_PHONE, 27);
+
+  // Resolve the narrower rotation first, even when Rotate All comes first.
+  f.complications[0] = COMP_ROTATE_ALL;
   f.now = 1100;
-  assert(catalog_pick(&f, COMP_ROTATE_ALL, 0) == COMP_PHONE);
+  expect_rows(&f, COMP_PHONE, COMP_PHONE, COMP_PHONE);
+  f.complications[1] = COMP_CPU;
+  f.cpu = 0;
+  f.cpu_at = f.now;
+  f.oma[0] = (NativeReading){.until=1101, .value="MEETING"};
+  expect_rows(&f, COMP_OMA_CAL, COMP_CPU, COMP_PHONE);
+  f.now++;
+  expect_rows(&f, COMP_PHONE, COMP_CPU, COMP_PHONE);
   f.now = 1155;
-  assert(catalog_pick(&f, COMP_ROTATE_ALL, 0) == -1);
+  expect_rows(&f, COMP_ROTATE_ALL, COMP_CPU, COMP_ROTATE_POWER);
+  f.complications[0] = f.complications[2] = COMP_CPU;
+  expect_rows(&f, COMP_CPU, COMP_CPU, COMP_CPU);
   packet[5] = '\n';
   catalog_receive(&f, packet, sizeof packet);
   assert(!strcmp(f.catalog[0].label, "BAT TEMP"));
   catalog_receive(&f, packet, sizeof packet - 1);
   assert(f.catalog[0].until == 1100);
+  puts("Complication rotations passed fixed-row, overlap, expiry and fallback checks.");
 }
 static void bridge_checks(void) {
   Face f = {.prefs=DEFAULT_PREFS,.page=SYSTEM,.hour=12,.minute=30,.battery=87,
@@ -261,6 +291,20 @@ static void bridge_checks(void) {
   f.cpu_at=0;
   draw_face(&pixels[0][0],208,&f);
   assert(differences(130,144)>0 && !differences(144,228));
+  // A saved palette can outlive the bridge. Rotations must still hide stale data.
+  f.complications[0] = COMP_ROTATE_ALL;
+  f.complications[1] = COMP_ROTATE_SYSTEM;
+  f.complications[2] = COMP_ROTATE_POWER;
+  f.sync_at = f.now - 180;
+  draw_face(&pixels[0][0],208,&f);
+  memcpy(comparison,pixels,sizeof comparison);
+  f.sync_at = f.now;
+  f.connected = false;
+  draw_face(&pixels[0][0],208,&f);
+  assert(!differences(130,190));
+  f.connected = true;
+  draw_face(&pixels[0][0],208,&f);
+  assert(differences(130,144) && differences(153,167) && differences(176,190));
   puts("Bridge metrics: independent expiration and recovery in System and Complications passed.");
 }
 static void omalauncher_v4_checks(void) {

@@ -1,7 +1,7 @@
 {
   "name": "omatime",
   "author": "b1ue",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "private": true,
   "keywords": [
     "pebble-app"
@@ -84,7 +84,8 @@
       "ShareHealth",
       "FavState",
       "FavRefresh",
-      "OmaCatalog"
+      "OmaCatalog",
+      "Reconnect"
     ],
     "resources": {
       "media": []

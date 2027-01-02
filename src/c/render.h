@@ -126,5 +126,5 @@ void pulse_summarize(const uint8_t *minute_bpm, PulseBox *out);
 uint32_t history_median(const uint32_t *values, uint8_t mask, unsigned count);
 void draw_face(uint8_t *pixels, int stride, const Face *face);
 void catalog_receive(Face *f, const uint8_t *data, unsigned size);
-int catalog_pick(const Face *f, int mode, unsigned row);
+void resolve_complications(const Face *f, uint8_t rows[COMP_SLOTS]);
 bool metric_available(int32_t now, int value, int32_t at, int ttl);

@@ -22,6 +22,7 @@ static Face face = {.prefs = DEFAULT_PREFS, .rain = -1,
                     .complications = DEFAULT_COMPLICATIONS, .comp_health = EMPTY_COMP_HEALTH};
 static time_t requested;
 static bool share_health;
+static bool reconnect_pending;
 static bool theme_write_pending;
 
 static void animate(void *unused) {
@@ -76,9 +77,10 @@ static void phone_request(bool weather, bool view, uint8_t favorite) {
   view = view && face.prefs.follow;
   if (!face.connected) return;
   if (favorite && !has_native_favorites()) favorite = 0;
-  if (!weather && !view && !favorite) return;
+  if (!weather && !view && !favorite && !reconnect_pending) return;
   DictionaryIterator *out;
   if (app_message_outbox_begin(&out) == APP_MSG_OK) {
+    if (reconnect_pending) dict_write_uint8(out, MESSAGE_KEY_Reconnect, 1);
     if (favorite) dict_write_uint8(out, MESSAGE_KEY_FavRefresh, favorite);
     if (weather) dict_write_uint8(out, MESSAGE_KEY_Refresh, 1);
     if (view) {
@@ -102,7 +104,10 @@ static void phone_request(bool weather, bool view, uint8_t favorite) {
         }
       }
     }
-    if (app_message_outbox_send() == APP_MSG_OK && weather) requested = time(NULL);
+    if (app_message_outbox_send() == APP_MSG_OK) {
+      reconnect_pending = false;
+      if (weather) requested = time(NULL);
+    }
   }
 }
 static void paint(Layer *layer, GContext *ctx) {
@@ -187,10 +192,17 @@ static void battery(BatteryChargeState s) {
   layer_mark_dirty(display);
 }
 static void connect(bool online) {
+  if (online == face.connected) return;
+  reconnect_pending = online;
   face.connected = online;
-  if (online)
+  if (reconnect_pending)
     phone_request(true, true, 2);
   layer_mark_dirty(display);
+}
+static void outbox_failed(DictionaryIterator *it, AppMessageResult reason, void *ctx) {
+  // If the link was not ready, piggyback on the next request or minute tick.
+  if (face.connected && dict_find(it, MESSAGE_KEY_Reconnect))
+    reconnect_pending = true;
 }
 static void tick(struct tm *t, TimeUnits units) {
   time_t n = time(NULL);
@@ -519,6 +531,7 @@ static void init(void) {
   battery(battery_state_service_peek());
   face.connected = connection_service_peek_pebble_app_connection();
   app_message_register_inbox_received(inbox);
+  app_message_register_outbox_failed(outbox_failed);
   app_message_open(1024, 192);
   connection_service_subscribe((ConnectionHandlers){.pebble_app_connection_handler = connect});
   battery_state_service_subscribe(battery);

@@ -74,7 +74,7 @@ int main(int argc, char **argv) {
   f.prefs.live = 1;
   f.prefs.follow = 1;
   f.prefs.order = 1234567;
-  f.synced = theme >= 0 ? theme : -1;
+  if (theme >= 0 && !synced_theme_from_packet(&f.synced_theme, theme, NULL)) return 2;
   f.rain = 20;
   f.topo.at = f.ridge.at = f.layers.at = f.sync_at = f.now - 30;
   f.phone_at = f.cpu_at = f.ram_at = f.storage_at = f.now - 5;
@@ -94,9 +94,9 @@ int main(int argc, char **argv) {
     f.sync_note[32] = 0;
   }
   if (argc > 14) {
-    for (int i = 0; i < PALETTE_BYTES; i++) f.sync_palette[i] = (uint8_t)atoi(argv[5 + i]);
-    f.has_sync_palette = true;
-    f.synced = -1;
+    uint8_t colors[PALETTE_BYTES];
+    for (int i = 0; i < PALETTE_BYTES; i++) colors[i] = (uint8_t)atoi(argv[5 + i]);
+    if (!synced_theme_from_packet(&f.synced_theme, -1, colors)) return 2;
   }
   f.health.steps_mask = f.health.sleep_mask = 0x7f;
   f.health.bpm = 82;

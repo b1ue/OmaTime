@@ -77,7 +77,7 @@ function selected(prefs) {
 function create(pebble, send, clock) {
   var now = clock || function() { return Math.floor(Date.now()/1000); };
   var generation = 0, sub = null, groups = [], active = [], signature = null, revision = 0;
-  var wakeCurrent = null;
+  var wakeCurrent = null, latest = [];
   function close(handle) { try { if (handle && typeof handle.unsubscribe === 'function') handle.unsubscribe(); } catch(e) {} }
   function shutChildren() {
     revision++;
@@ -87,12 +87,13 @@ function create(pebble, send, clock) {
   function stop() {
     generation++;
     var old = sub; sub = null;
-    close(old); shutChildren(); active = []; signature = null; wakeCurrent = null;
+    close(old); shutChildren(); active = []; latest = []; signature = null; wakeCurrent = null;
   }
   function publish(i, title, value, until, state) {
     // Strings contain only glyphs the watch can draw. No sensitive data is logged.
-    send({FavIndex:i, FavLabel:display(title,8) || 'FAV '+(i+1),
-          FavValue:display(value,22) || '--', FavUntil:until || 0, FavState:state});
+    latest[i] = {FavIndex:i, FavLabel:display(title,8) || 'FAV '+(i+1),
+                 FavValue:display(value,22) || '--', FavUntil:until || 0, FavState:state};
+    send(latest[i]);
   }
   function start(prefs) {
     stop();
@@ -109,7 +110,6 @@ function create(pebble, send, clock) {
 
     function put(c, value, until, state) {
       c.until = until;
-      c.value = value;
       c.state = state;
       publish(c.i, c.lastLabel || label(c.d), value, until, state);
     }
@@ -229,15 +229,12 @@ function create(pebble, send, clock) {
         if (live()) sub = handle; else close(handle);
       } catch(e) { failed(); }
     }
-    wakeCurrent = function(replay) {
+    wakeCurrent = function() {
       var n = now();
       if (prefsState !== ALLOW && prefsState !== READY && n - prefsAttempt >= RETRY_SECONDS) {
         subscribePreferences();
       }
       groups.forEach(function(g) {
-        if (replay) g.choices.forEach(function(c) {
-          if (c.until > n) publish(c.i, c.lastLabel, c.value, c.until, READY);
-        });
         if (n - g.attempt < RETRY_SECONDS) return;
         var needsData = g.choices.some(function(c) {
           return c.state !== ALLOW && c.until <= n;
@@ -247,6 +244,14 @@ function create(pebble, send, clock) {
     };
     subscribePreferences();
   }
-  return {start:start,stop:stop,wake:function(replay) { if (wakeCurrent) wakeCurrent(replay); }};
+  function wake(replay) {
+    // Restore missing/permission states too, even on hosts without plugins.
+    if (replay) latest.forEach(function(m) {
+      if (m.FavUntil && m.FavUntil <= now()) publish(m.FavIndex, m.FavLabel, '', 0, STALE);
+      else send(m);
+    });
+    if (wakeCurrent) wakeCurrent();
+  }
+  return {start:start,stop:stop,wake:wake};
 }
 module.exports = {create:create,display:display,reading:reading,selected:selected};

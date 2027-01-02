@@ -101,19 +101,24 @@ assert.deepEqual(catalog.selected({Order:7,Comp1:67,Comp2:69,Comp3:25}),[25,26,2
 assert.deepEqual(h.selectedOma({Order:7,Comp1:72,Comp2:69,Comp3:24}),[0,1,2,3]);
 assert(h.usesMetrics({Comp1:69,Comp2:0,Comp3:4},6));
 assert.deepEqual(catalog.selected({Order:12345,Comp1:68}),[]);
-const catalogPackets = [], sentCatalog = {};
-const emit = p => catalogPackets.push(p.OmaCatalog);
+const catalogPackets = [];
+let catalogTime = 1000;
+const emit = require('../src/pkjs/outbox').create({
+  sendAppMessage(p, ok) { catalogPackets.push(p.OmaCatalog); ok(); }
+},setTimeout,clearTimeout,()=>catalogTime).send;
 const reply = {catalog:[{id:25,label:'BAT TEMP',value:'31°C',until:1100},
                         {id:30,label:'HEALTH',value:'GOOD',until:999}]};
-catalog.publish(emit,reply,all,1000,sentCatalog);
+catalog.publish(emit,reply,all,catalogTime);
 assert.deepEqual(catalogPackets.map(p=>p.length),[16*35,16*35,11*35]);
 const [first] = catalogPackets;
 assert.deepEqual(first.slice(0,5),[25,76,4,0,0]);
 assert.equal(Buffer.from(first.slice(5,13)).toString(),'BAT TEMP');
 assert.equal(Buffer.from(first.slice(13,35)).toString().replace(/\x00+$/,''),'31*C');
 assert.deepEqual(first.slice(5*35,5*35+5),[30,0,0,0,0]);
-catalog.publish(emit,reply,all,1010,sentCatalog);
+catalogTime = 1010;
+catalog.publish(emit,reply,all,catalogTime);
 assert.equal(catalogPackets.length,3);
-catalog.publish(emit,{catalog:[]},all,1020,sentCatalog);
+catalogTime = 1020;
+catalog.publish(emit,{catalog:[]},all,catalogTime);
 assert.deepEqual(catalogPackets[3].slice(0,5),[25,0,0,0,0]);
 console.log('Catalog ranges, grouping, batched payload and expiry passed.');

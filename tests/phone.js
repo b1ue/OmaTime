@@ -20,7 +20,7 @@ const weather = {
 };
 const handlers = {}, out = [], storage = {};
 const pairingFixture = 'T'.repeat(32), transfers = [];
-let requests = [], mode = 0, hits = 0, pending, pendingHelper;
+let requests = [], mode = 0, hits = 0, pending, pendingHelper, holdMessage;
 class TestXHR {
   open(method, url) {
     this.method = method;
@@ -58,8 +58,9 @@ vm.runInNewContext(fs.readFileSync(__dirname + '/../src/pkjs/index.js', 'utf8'),
   localStorage: {getItem: k => storage[k], setItem: (k, v) => storage[k] = v},
   Pebble: {
     addEventListener: (name, fn) => handlers[name] = fn,
-    sendAppMessage: (m, ok) => {
+    sendAppMessage: (m, ok, fail) => {
       out.push(m);
+      if (holdMessage) return holdMessage(ok, fail);
       ok();
     }
   },
@@ -293,3 +294,62 @@ handlers.configmessage({data:{type:'get'}, respond:r => {
 assert(out.every(packet => packet.bridgeToken === undefined));
 console.log('Weather waits for a bridge fix after geolocation denial; health sharing has its own opt-in.');
 console.log('Pairing token gates loopback reads and writes and stays out of weather and watch messages.');
+
+// A reconnect invalidates pre-disconnect GETs, even with an unchanged view.
+// It is a separate event from the normal minute tick and page entry.
+const keyList = require('../package.json').pebble.messageKeys;
+assert.equal(keyList.indexOf('Reconnect') + 10000,10062);
+mode = 6;
+configure({AutoTheme:1,Home:6,Order:7,Comp1:21,Comp2:22,Comp3:16},pairingFixture);
+const oldHelper = pendingHelper;
+const previous = out.length;
+requests = [];
+handlers.appmessage({payload:{10062:1,10040:1,10060:2}});
+assert.equal(requests.length,1);
+assert.equal(out.length,previous+1);
+assert.equal(out.at(-1).FavState,5); // no source, restored even without plugin support
+oldHelper();
+assert.equal(out.length,previous+1);
+pendingHelper();
+assert.equal(out.length,previous+4);
+assert.equal(out.at(-3).SyncTheme,6);
+assert.equal(out.at(-2).OmaIndex,0);
+assert.equal(out.at(-1).OmaIndex,1);
+handlers.appmessage({payload:{BridgeView:1,FavRefresh:2}});
+assert.equal(requests.length,1);
+assert.equal(out.length,previous+4);
+handlers.appmessage({payload:{Reconnect:1,BridgeView:1}});
+assert.equal(requests.length,2);
+pendingHelper();
+assert.equal(out.length,previous+8);
+
+mode = 3;
+configure({Live:1});
+const oldWeather = pending;
+mode = 0;
+const beforeRejoin = out.length;
+handlers.appmessage({payload:{Reconnect:1,Refresh:1}});
+assert.equal(out.length,beforeRejoin+4);
+assert.equal(out.at(-1).Status,1);
+oldWeather();
+assert.equal(out.length,beforeRejoin+4);
+const refreshed = hits;
+handlers.appmessage({payload:{Reconnect:1,Refresh:1}});
+assert.equal(hits,refreshed); // the completed request is still rate limited
+console.log('Reconnection refreshes the active view, ignores old requests and preserves weather throttling.');
+
+
+// A settings save while offline must survive a reconnect. The new settings
+// precede the fresh snapshot, and the abandoned callback cannot restart a retry.
+let oldFailure;
+holdMessage = (ok,fail) => { oldFailure = fail; };
+configure({AutoTheme:1,Theme:8,Order:7,Home:6,Comp1:21});
+const beforeReset = out.length;
+holdMessage = null;
+handlers.appmessage({payload:{Reconnect:1,BridgeView:1}});
+assert.equal(out[beforeReset].Theme,8);
+assert.equal(out[beforeReset+1].SyncTheme,6);
+assert.equal(out[beforeReset+2].OmaIndex,0);
+oldFailure();
+assert.equal(out.length,beforeReset+3);
+console.log('A pending settings save survives a reset without stale telemetry or retries.');

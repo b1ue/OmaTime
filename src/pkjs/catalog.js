@@ -2,7 +2,6 @@
 var display = require('./favorites').display;
 var FIRST = 25, ALL = 68, LAST = 73;
 var starts = [FIRST, 32, 42, 50, 62, ALL];
-var BATCH = 16;
 
 function selected(prefs) {
   if (String(prefs.Order).indexOf('7') < 0) return [];
@@ -43,22 +42,9 @@ function encode(reply, ids, now) {
   });
 }
 
-function publish(send, reply, ids, now, sent) {
-  var batch = [];
-  encode(reply, ids, now).forEach(function(bytes) {
-    var id = bytes[0], key = bytes.slice(5).join(',');
-    var until = bytes[1] + (bytes[2] << 8) + (bytes[3] << 16) + (bytes[4] << 24);
-    var last = sent[id];
-    if (last && key === last.key && until >= last.until && now - last.at < 60 &&
-        (!until || last.until - now > 20)) return;
-    sent[id] = {key:key, until:until, at:now};
-    batch = batch.concat(bytes);
-    if (batch.length === BATCH * bytes.length) {
-      send({OmaCatalog:batch});
-      batch = [];
-    }
-  });
-  if (batch.length) send({OmaCatalog:batch});
+function publish(send, reply, ids, now) {
+  var records = encode(reply, ids, now);
+  if (records.length) send({OmaCatalog:[].concat.apply([], records)});
 }
 
 module.exports = {selected:selected, publish:publish, ALL:ALL, DAY:72, LAST:LAST};

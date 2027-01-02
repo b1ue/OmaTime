@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OmaTime 0.4.3 authenticated loopback telemetry and Omalauncher bridge."""
+"""OmaTime 0.4.4 authenticated loopback telemetry and Omalauncher bridge."""
 import argparse
 from collections import deque
 from datetime import datetime

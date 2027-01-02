@@ -228,16 +228,14 @@ bool metric_available(int32_t now, int value, int32_t at, int ttl) {
   int64_t age = (int64_t)now - at;
   return value >= 0 && value <= 100 && at > 0 && age >= -30 && age < ttl;
 }
-int catalog_pick(const Face *f, int mode, unsigned row) {
+static unsigned catalog_available(const Face *f, int mode, uint8_t *available) {
   static const uint8_t starts[] = {25, 32, 42, 50, 62, COMP_ROTATE_ALL};
-  if (mode < COMP_ROTATE_ALL || mode >= COMP_COUNT) return -1;
   int first = 0, last = CATALOG_COUNT;
   if (mode != COMP_ROTATE_ALL) {
     int group = mode - COMP_ROTATE_POWER;
     first = starts[group] - COMP_CATALOG_FIRST;
     last = starts[group + 1] - COMP_CATALOG_FIRST;
   }
-  uint8_t available[CATALOG_COUNT + 7];
   unsigned count = 0;
   if ((mode == COMP_ROTATE_ALL || mode == COMP_ROTATE_POWER) &&
       metric_available(f->now, f->phone, f->phone_at, 155))
@@ -257,5 +255,29 @@ int catalog_pick(const Face *f, int mode, unsigned row) {
   for (int i = first; i < last; i++)
     if (f->catalog[i].until > f->now && f->catalog[i].value[0])
       available[count++] = i + COMP_CATALOG_FIRST;
-  return count ? available[(f->rotation_step + row) % count] : -1;
+  return count;
+}
+
+// Reserve fixed readings first. Each category has a disjoint set of readings,
+// so only Rotate All needs to wait for the other rotations to be resolved.
+void resolve_complications(const Face *f, uint8_t rows[COMP_SLOTS]) {
+  memcpy(rows, f->complications, COMP_SLOTS);
+  for (int mode = COMP_ROTATE_FOCUS; mode >= COMP_ROTATE_ALL; --mode) {
+    if (!memchr(rows, mode, COMP_SLOTS)) continue;
+    uint8_t available[CATALOG_COUNT + 7];
+    unsigned count = catalog_available(f, mode, available);
+    if (!count) continue; // Keep the mode ID to display its empty state.
+    unsigned free_count = 0;
+    for (unsigned i = 0; i < count; ++i)
+      if (!memchr(rows, available[i], COMP_SLOTS))
+        available[free_count++] = available[i];
+
+    // If all candidates are taken, the original list is still intact. Prefer
+    // repeating a live reading to implying there is no data for this group.
+    unsigned choices = free_count ? free_count : count;
+    unsigned step = f->rotation_step;
+    for (int row = 0; row < COMP_SLOTS; ++row)
+      if (rows[row] == mode)
+        rows[row] = available[step++ % choices];
+  }
 }

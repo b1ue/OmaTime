@@ -746,17 +746,13 @@ static void oma_row(const Face *f, int index, int y) {
   static const char *fallbacks[OMA_COUNT] = {"NEXT", "MEDIA", "ALARM", "OMA"};
   slot_row(f, &f->oma[index], fallbacks[index], bridge_alive(f), "--", y);
 }
-static void complication_row(const Face *f, int id, unsigned row, int y) {
+static void complication_row(const Face *f, int id, int y) {
   bool alive = bridge_alive(f);
   if (id >= COMP_ROTATE_ALL && id < COMP_COUNT) {
     static const char *const groups[] = {"OMA", "POWER", "SYSTEM", "SENSORS", "DAY", "FOCUS"};
-    int selected = alive ? catalog_pick(f, id, row) : -1;
-    if (selected < 0) {
-      const NativeReading blank = {0};
-      slot_row(f, &blank, groups[id - COMP_ROTATE_ALL], false, "--", y);
-      return;
-    }
-    id = selected;
+    const NativeReading blank = {0};
+    slot_row(f, &blank, groups[id - COMP_ROTATE_ALL], false, "--", y);
+    return;
   }
   if (id >= COMP_CATALOG_FIRST && id < COMP_ROTATE_ALL) {
     slot_row(f, &f->catalog[id - COMP_CATALOG_FIRST], "OMA", alive, "--", y);
@@ -882,8 +878,14 @@ static void complication_row(const Face *f, int id, unsigned row, int y) {
 
 static void complications_page(const Face *f) {
   terminal_top(f, "> DATA");
+  uint8_t resolved[COMP_SLOTS];
+  const uint8_t *rows = f->complications;
+  if (bridge_alive(f)) {
+    resolve_complications(f, resolved);
+    rows = resolved;
+  }
   for (int i = 0; i < COMP_SLOTS; ++i)
-    complication_row(f, f->complications[i], i, 130 + i * 23);
+    complication_row(f, rows[i], 130 + i * 23);
   terminal_bottom(f);
 }
 // Decorative offline relief. No elevation label until a real grid arrives.

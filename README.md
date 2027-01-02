@@ -1,10 +1,22 @@
-# OmaTime • 0.4.3
+# OmaTime • 0.4.4
 
 An independent Omarchy-inspired Pebble Time 2 watch face by b1ue. Targets Emery's rectangular 200 × 228, 64-color display. Includes C watch code, PebbleKit JS, a bundled settings page, and optional Omalauncher integration with a Python helper and companion widget. No separate companion app, account or API key is needed for personal use.
 
 ![Seven workspaces with example data](previews/theme-0.png)
 
 [Latest GitHub release and downloads](https://github.com/b1ue/OmaTime/releases/latest) · [Omalauncher setup](omalauncher/README.md) · [Pebble Store assets](store-assets/) · [0.4.0 release](https://github.com/b1ue/OmaTime/releases/tag/v0.4.0) · [Earlier archives](https://github.com/b1ue/OmaTime/tree/44a57ef0a4d58c1ae579a92c09450f4b95334ff0)
+
+## 0.4.4 Bluetooth traffic and reconnection
+
+The phone skips unchanged readings once the watch acknowledges them. It sends changes, clears, and shorter expiry times immediately, renews live readings as needed, and keeps a one-minute heartbeat on a quiet bridge. The helper's local polling intervals are unchanged.
+
+While the watch is unreachable, a newer reading replaces the queued one for the same source. After three short retries the phone slows down. When the watch reconnects it requests a fresh bridge snapshot, including on the same workspace. The phone drops old retries, resends any undelivered settings, and restores selected favorites with their original expiry times. Completed weather requests keep their usual rate limit.
+
+Complication rotations skip readings already shown in fixed rows. Category rotations choose before **Rotate all** so that a broad rotation leaves room for a narrow one. For example, with phone battery pinned and two power rotations, the other rows can show battery temperature and voltage. A rotation repeats a reading only when it runs out of distinct live choices. Fixed rows stay as configured.
+
+In a simulation with three unchanged Omalauncher rows and fresh, constant CPU samples, six fast polls sent 6 phone-to-watch messages compared with 24 in 0.4.3. Actual traffic depends on how often readings change. Battery life has not been measured on hardware.
+
+The 0.4.3 companion and helper 3.3 remain compatible. Install the new watch face to get the updated phone and watch code. Existing preferences and pairing carry over.
 
 ## 0.4.3 Complication rotation and theme retention
 
@@ -184,12 +196,15 @@ pebble emu-app-config --emulator emery --uuid 4397f226-e7dc-44d9-ae38-db0c19e9ea
 
 The SDK writes a `.pbw` under `build/`. The packaging script checks the version and UUID and collects the files for a GitHub release under `build/release/`. GitHub Actions runs the host tests and builds the Emery release files for each pull request. The stock ARM linker emits its LOAD segment RWX warning, as it does on the SDK starter project.
 
+For a release, push an annotated version tag such as `v0.4.4` on the release commit in `main`. Use the tag annotation for the release notes. Once tests and the Emery build pass, GitHub Actions publishes the matching installer, bundle, widget and standalone helper to GitHub Releases. The tag must match the version in `package.json`. Ordinary pushes to `main` run CI without publishing.
+
 After changing `bridge/omatime.py`, copy it to the standalone `omatime.py` and run `python3 tools/embed_helper.py` to update the companion's readable copy.
 
 ~~~sh
 node tests/phone.js
 node tests/favorites.js
 node tests/helper.js
+node tests/outbox.js
 npm ci
 node tests/settings.js
 python3 tests/bridge_test.py
@@ -201,7 +216,16 @@ cc -DHOST src/c/render.c src/c/model.c tools/preview.c -lm -o preview
 ./preview 0 1 > sample.ppm
 ~~~
 
-The preview takes a theme number 0–15 and a colon switch of 0 or 1. Health shown in the preview is synthetic example data. An optional third argument shows original artwork (1), a flat synthetic horizon (2), or a mountainous synthetic horizon (3) instead of the downloaded rolling-terrain fixture (0). Mode 4 demonstrates the Health page with no readings, and mode 5 restores the Classic projection. Three further integer arguments select the complication IDs (0–20, in the order presented in the settings page; 16–20 are the five Pebble favorites); e.g. `./preview 6 1 0 3 6 10 > activity.ppm`. The default is 0, 1, 2. To regenerate the comparison, compile and run:
+The preview takes a theme number 0–15 and a colon switch of 0 or 1. Health shown in the preview is synthetic example data. An optional third argument shows original artwork (1), a flat synthetic horizon (2), or a mountainous synthetic horizon (3) instead of the downloaded rolling-terrain fixture (0). Mode 4 demonstrates the Health page with no readings, and mode 5 restores the Classic projection. Three further integer arguments select the complication IDs. The default is 0, 1, 2. IDs 0–15 are built-in readings, 16–20 are Pebble favorites, 21–67 are Omalauncher readings, and 68–73 are rotations. See the option values in `config.html` for the full list. An optional final argument selects the rotation step, starting at zero. These examples use synthetic readings.
+
+~~~sh
+./preview 6 1 0 3 6 10 > activity.ppm
+# Phone battery, Rotate power and Rotate all at two consecutive steps
+./preview 0 1 0 12 69 68 0 > first.ppm
+./preview 0 1 0 12 69 68 1 > second.ppm
+~~~
+
+To regenerate the ridgeline comparison, compile and run
    
 ~~~sh
 cc -DHOST src/c/render.c src/c/model.c tools/ridge_compare.c -lm -o ridge-compare

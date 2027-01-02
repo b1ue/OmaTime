@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
 
 permissions:
@@ -24,6 +25,7 @@ jobs:
           node tests/phone.js
           node tests/favorites.js
           node tests/helper.js
+          node tests/outbox.js
           node tests/settings.js
       - name: Omalauncher bridge
         run: |
@@ -36,6 +38,13 @@ jobs:
           ./render-test
           cc -DHOST -D_POSIX_C_SOURCE=200809L -Itests/health_stub src/c/model.c src/c/health_watch.c tests/health_watch_test.c -lm -o health-adapter-test
           ./health-adapter-test
+      - name: Compare rotating preview with the expected fixed readings
+        run: |
+          cc -DHOST src/c/render.c src/c/model.c tools/preview.c -lm -o preview
+          ./preview 0 1 0 12 69 68 0 > "$RUNNER_TEMP/first.ppm"
+          ./preview 0 1 0 12 25 13 | cmp "$RUNNER_TEMP/first.ppm" -
+          ./preview 0 1 0 12 69 68 1 > "$RUNNER_TEMP/second.ppm"
+          ./preview 0 1 0 12 26 14 | cmp "$RUNNER_TEMP/second.ppm" -
 
   emery:
     runs-on: ubuntu-24.04
@@ -61,3 +70,31 @@ jobs:
           name: OmaTime-release-files
           path: build/release/
           if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [tests, emery]
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Publish the tested Emery build and companion files
+        shell: bash
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name OmaTime-release-files --dir release
+          cd release
+          version="${GITHUB_REF_NAME#v}"
+          files=("OmaTime-$version.pbw" "OmaTime-$version-bundle.zip" omatime.owl omatime.py)
+          for file in "${files[@]}"; do test -s "$file"; done
+          python3 - "${files[0]}" "$version" <<'PY'
+          import json, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as installer:
+              if json.loads(installer.read("appinfo.json"))["versionLabel"] != sys.argv[2]:
+                  sys.exit("Release tag and installer versions differ")
+          PY
+          gh release create "$GITHUB_REF_NAME" --verify-tag --notes-from-tag \
+            --title "OmaTime $version" "${files[@]}"
